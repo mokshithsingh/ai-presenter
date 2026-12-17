@@ -2,7 +2,7 @@
 
 An AI that presents a slide deck out loud and answers the audience's questions, running entirely on one laptop. No cloud APIs: the language and vision models run in [LM Studio](https://lmstudio.ai) on the GPU, speech recognition shares the GPU, and embeddings, search and text-to-speech run on the CPU.
 
-**Status:** the preparation pipeline (step 4) works end to end. The live loop (listen, answer, change slides, speak) is next.
+**Status:** the preparation pipeline works end to end, and a first version of the live presenter runs in the browser: it narrates the slides, takes push-to-talk questions, changes slide when that helps, and answers out loud.
 
 What it does today:
 
@@ -10,6 +10,8 @@ What it does today:
 - Reads the talk's source documents (Word, PDF, Excel, HTML, Markdown, scans, images and more) and builds a **LanceDB** search index with **Qwen3-Embedding-0.6B**, tagging each passage with the slides it belongs to.
 - Writes a spoken script for every slide with **Qwen3-8B**, for you to review and edit.
 - Builds the live Q&A system prompt and slide tools (`go_to_slide`, `next_slide`, `previous_slide`, `resume_presentation`).
+- Records the narration ahead of time with **Kokoro**.
+- Presents in your browser (`present.py`): slides, narration, push-to-talk questions transcribed by **Whisper** on the GPU, answers spoken sentence by sentence while the rest is still being written.
 - Answers test questions without audio (`prepare.py ask`): it picks the slide, stays put when only the documents answer, and replies in short spoken sentences.
 - Benchmarks the live pieces: slide choice, Qwen3-8B tool calling, Whisper speech-to-text and Kokoro text-to-speech.
 
@@ -26,8 +28,12 @@ How it's built: see [docs/PROJECT.md](docs/PROJECT.md). Measured speeds: see [do
 ## Project layout
 
 ```
-prepare.py              the preparation pipeline: render, describe, index, scripts, export
-presenter/              the code: render, describe, docs, index, scripts, live_prompt, lmstudio, config
+prepare.sh              prepare a talk in one command (starts and stops LM Studio)
+present.sh              present a prepared talk in one command (starts and stops LM Studio)
+prepare.py              the preparation pipeline: render, describe, index, scripts, export, narrate
+present.py              the live presenter: a local web page with slides, narration and voice Q&A
+presenter/              the code: render, describe, docs, index, scripts, live_prompt, qa, speech, lmstudio, config
+  web/                  the presenter page (HTML, CSS, JavaScript)
 prep.example.toml       settings; copy it to prep.toml
 requirements.txt        Python packages for the live parts
 requirements-prep.txt   extra packages for the preparation pipeline
@@ -44,6 +50,17 @@ docs/
 ```
 
 Your own files stay out of git: decks and documents in `sources/`, pipeline output in `prepared/`, benchmark output in `results/`, and your `prep.toml`.
+
+## Quick start
+
+Two scripts do everything, after the one-time install below:
+
+```bash
+./prepare.sh --deck <slides.pptx|.pdf> --docs <doc1.pdf> <doc2.docx> --out prepared/<talk_name>   # once per talk
+./present.sh --out prepared/<talk_name>                                                            # on the day
+```
+
+Each one starts LM Studio's server, runs its part, then unloads the models and stops the server when it finishes or when you press Ctrl+C, so the GPU is free afterwards. `prepare.sh` skips steps that are already done. Both pass extra options through to `prepare.py all` and `present.py`; add `-h` to see them. They pin work to CPU cores 0-11 (the performance cores on the test laptop); set `CPU_CORES=""` to turn that off, or e.g. `CPU_CORES=0-7`.
 
 ## 1. Install
 
@@ -121,7 +138,7 @@ Open `prepared/q3_review/review.md`, which shows every slide image, description 
 - **Scripts:** edit `scripts/slide_001.txt` and the rest directly. They're read aloud word for word, so write numbers and abbreviations the way they should sound.
 - **Regenerate some:** `python prepare.py scripts --out prepared/q3_review --redo 3,7` (or `--redo all`). Edited files are kept unless you add `--overwrite-edits`.
 - **A wrong slide description:** fix it in `slides.json`, then rerun `all`.
-- **After any edit:** `python prepare.py export --out prepared/q3_review`.
+- **After any edit:** `python prepare.py export --out prepared/q3_review`, then `python prepare.py narrate --out prepared/q3_review` to re-record the changed scripts.
 
 ### Check retrieval and Q&A (no audio)
 
@@ -146,10 +163,30 @@ prepared/q3_review/
   live/system_prompt.txt     live Q&A system prompt: rules + slide list
   live/tools.json            go_to_slide, next_slide, previous_slide, resume_presentation
   live/deck.json             slide list, scripts, image paths and index settings for the live loop
+  audio/slide_001.wav ...    recorded narration, one file per slide
   manifest.json              settings used, deck hash, index stats
 ```
 
-## 4. Benchmarks
+## 4. Present
+
+```bash
+python present.py --out prepared/q3_review
+```
+
+It loads Qwen3-8B in LM Studio, Whisper, Kokoro and the search index (about 15 s), then opens http://localhost:8765. Click **Start the talk**; the narration plays slide by slide.
+
+| Key | What it does |
+|---|---|
+| hold **Space** | ask a question out loud, release when done (or hold the 🎤 button) |
+| **P** | play or pause the narration |
+| **←** / **→** | previous or next slide |
+| **R** | go back to where the talk stopped and carry on |
+| **F** | fullscreen |
+| **Tab** | show or hide the presenter panel (slide, state, every question with its timings) |
+
+You can also type a question in the box at the bottom. Saying "next slide" or "carry on" works too. The browser asks for the microphone the first time; it is only used while Space is held. The page is served to this laptop only. `--host 0.0.0.0` lets other devices on the network watch it, but browsers only allow the microphone on localhost. Use `--stt-device cpu` to keep Whisper off the GPU.
+
+## 5. Benchmarks
 
 Plug the laptop in and set the performance power profile first (`powerprofilesctl set performance`).
 

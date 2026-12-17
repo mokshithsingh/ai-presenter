@@ -124,7 +124,8 @@ class LMStudio:
         if loaded:
             self._lms("unload", "--all")
         print(f"  Loading {label} ({key}), context {context}. This takes ~10-30 s.")
-        args = ["load", key, "--gpu", "max", "--context-length", str(context), "--identifier", ident]
+        args = ["load", key, "--gpu", "max", "--context-length", str(context), "--identifier", ident,
+                "--parallel", "1"]
         try:
             self._lms(*args, "--yes")
         except RuntimeError:  # older lms without --yes
@@ -181,6 +182,16 @@ class LMStudio:
         u = r.usage
         return ChatResult(strip_think(raw), reasoning, dt, getattr(u, "prompt_tokens", None),
                           getattr(u, "completion_tokens", None), calls, r.choices[0].finish_reason)
+
+    def chat_stream(self, model: str, messages: list[dict], *, max_tokens: int = 300,
+                    temperature: float = 0.3, tools: list | None = None):
+        """Yield the answer text as it is generated (no tool calls expected)."""
+        kw = dict(model=model, messages=messages, max_tokens=max_tokens, temperature=temperature, stream=True)
+        if tools:  # the conversation already used tools; the server needs them to read it
+            kw.update(tools=tools, tool_choice="none")
+        for chunk in self.client.chat.completions.create(**kw):
+            if chunk.choices and chunk.choices[0].delta and chunk.choices[0].delta.content:
+                yield chunk.choices[0].delta.content
 
 
 def parse_json(text: str) -> dict:

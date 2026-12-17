@@ -1,0 +1,63 @@
+:root {
+  --bg: #0f1115; --panel: #171a21; --line: #2a2f3a; --text: #e8eaf0; --muted: #9aa3b2;
+  --accent: #5b9dff; --rec: #ff4d5e; --ok: #3ecf8e; --warn: #f5b942;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+  font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+#app { display: grid; height: 100vh; grid-template-columns: 1fr 360px; grid-template-rows: 1fr auto;
+  grid-template-areas: "stage panel" "bar bar"; }
+#app.no-panel { grid-template-columns: 1fr 0; }
+#app.no-panel #panel { display: none; }
+
+#stage { grid-area: stage; position: relative; display: flex; align-items: center; justify-content: center;
+  background: #000; overflow: hidden; }
+#slide { max-width: 100%; max-height: 100%; object-fit: contain; transition: opacity .15s; }
+#slide.fading { opacity: .2; }
+#caption { position: absolute; left: 50%; bottom: 4%; transform: translateX(-50%); max-width: 80%;
+  background: rgba(0,0,0,.78); padding: 10px 18px; border-radius: 10px; font-size: 1.25rem; text-align: center; }
+.overlay { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center;
+  justify-content: center; gap: 14px; background: rgba(10,12,16,.92); text-align: center; padding: 24px; }
+.overlay[hidden] { display: none; }
+.overlay h1 { margin: 0; font-size: 2rem; max-width: 900px; }
+.overlay p { margin: 0; color: var(--muted); }
+.hint kbd, .keys kbd { background: #232835; border: 1px solid var(--line); border-radius: 4px; padding: 0 5px; font-size: .85em; }
+
+#panel { grid-area: panel; background: var(--panel); border-left: 1px solid var(--line); display: flex;
+  flex-direction: column; min-height: 0; padding: 14px; gap: 10px; }
+.panel-head { display: flex; justify-content: space-between; align-items: center; }
+#panel h2 { margin: 0; font-size: 1rem; }
+#panel h3 { margin: 6px 0 0; font-size: .85rem; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
+.pill { font-size: .75rem; padding: 2px 8px; border-radius: 999px; background: #3a2328; color: #ffb3bb; }
+.pill.on { background: #173829; color: #9be8c4; }
+#now { display: grid; gap: 4px; padding: 10px; background: #12151b; border: 1px solid var(--line); border-radius: 8px; }
+.label { color: var(--muted); display: inline-block; width: 44px; }
+.status { color: var(--warn); min-height: 1.4em; }
+#log { list-style: none; margin: 0; padding: 0; overflow-y: auto; flex: 1; display: flex; flex-direction: column; gap: 8px; }
+#log li { background: #12151b; border: 1px solid var(--line); border-radius: 8px; padding: 9px 10px; }
+#log .q { font-weight: 600; }
+#log .move { font-size: .85rem; margin: 3px 0; }
+#log .move.stay { color: var(--warn); }
+#log .move.go { color: var(--ok); }
+#log .a { color: #cfd5e1; font-size: .92rem; }
+#log .t { color: var(--muted); font-size: .78rem; margin-top: 4px; font-variant-numeric: tabular-nums; }
+.keys { color: var(--muted); font-size: .78rem; }
+
+#bar { grid-area: bar; display: flex; align-items: center; gap: 8px; padding: 8px 12px; background: var(--panel);
+  border-top: 1px solid var(--line); }
+button { background: #232835; color: var(--text); border: 1px solid var(--line); border-radius: 8px;
+  padding: 8px 12px; font: inherit; cursor: pointer; white-space: nowrap; }
+button:hover:not(:disabled) { border-color: var(--accent); }
+button:disabled { opacity: .45; cursor: default; }
+#start-btn { background: var(--accent); border: 0; color: #fff; font-size: 1.05rem; padding: 12px 26px; }
+#ptt { background: #2b2030; border-color: #4b2f45; user-select: none; }
+#ptt.rec { background: var(--rec); border-color: var(--rec); color: #fff; animation: pulse 1s infinite; }
+@keyframes pulse { 50% { box-shadow: 0 0 0 6px rgba(255,77,94,.25); } }
+#progress { flex: 1; height: 6px; background: #232835; border-radius: 3px; overflow: hidden; min-width: 60px; }
+#progress-fill { height: 100%; width: 0; background: var(--accent); }
+#ask-form { flex: 0 1 300px; }
+#ask-text { width: 100%; background: #12151b; color: var(--text); border: 1px solid var(--line);
+  border-radius: 8px; padding: 8px 10px; font: inherit; }
+:fullscreen #bar { opacity: .0; transition: opacity .2s; }
+:fullscreen #bar:hover { opacity: 1; }

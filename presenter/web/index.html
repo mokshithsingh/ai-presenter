@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI presenter</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<div id="app">
+  <main id="stage">
+    <img id="slide" alt="">
+    <div id="caption" hidden></div>
+    <div id="start" class="overlay">
+      <h1 id="deck-title">Loading…</h1>
+      <p id="start-info">Connecting to the presenter…</p>
+      <button id="start-btn" disabled>Start the talk</button>
+      <p class="hint">Hold <kbd>Space</kbd> to ask a question at any time</p>
+    </div>
+  </main>
+
+  <aside id="panel">
+    <div class="panel-head">
+      <h2>Presenter view</h2>
+      <span id="conn" class="pill">offline</span>
+    </div>
+    <div id="now">
+      <div><span class="label">Slide</span> <b id="slide-no">–</b> <span id="slide-title"></span></div>
+      <div><span class="label">State</span> <b id="state">waiting</b></div>
+      <div id="status" class="status"></div>
+    </div>
+    <h3>Questions</h3>
+    <ol id="log"></ol>
+    <div class="keys">
+      <kbd>Space</kbd> hold to talk · <kbd>P</kbd> play/pause · <kbd>←</kbd><kbd>→</kbd> slides ·
+      <kbd>R</kbd> resume · <kbd>F</kbd> fullscreen · <kbd>Tab</kbd> this panel
+    </div>
+  </aside>
+
+  <footer id="bar">
+    <button id="prev" title="Previous slide (←)">◀</button>
+    <button id="play" title="Play / pause narration (P)">▶ Play</button>
+    <button id="next" title="Next slide (→)">▶</button>
+    <button id="resume" title="Return to where the talk stopped (R)" disabled>↩ Resume talk</button>
+    <div id="progress"><div id="progress-fill"></div></div>
+    <button id="ptt" title="Hold to ask a question (Space)">🎤 Hold to ask</button>
+    <form id="ask-form"><input id="ask-text" placeholder="…or type a question" autocomplete="off"></form>
+    <button id="panel-btn" title="Presenter view (Tab)">☰</button>
+    <button id="fs" title="Fullscreen (F)">⛶</button>
+  </footer>
+</div>
+<script src="/app.js"></script>
+</body>
+</html>

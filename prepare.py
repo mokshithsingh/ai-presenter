@@ -8,12 +8,15 @@ Everything runs before the talk, one GPU model at a time:
                chunks are tagged with slide numbers; stored in LanceDB
   4. scripts   Qwen3-8B (GPU, thinking on) writes the spoken script per slide -> scripts/*.txt
   5. export    live/system_prompt.txt, live/tools.json, live/deck.json, review.md
+  6. narrate   Kokoro (CPU) reads each script aloud -> audio/slide_NNN.wav, played during the talk
 
 Quick start:
   python prepare.py all --deck talks/q3.pdf --docs talks/q3_sources/
   # review/edit prepared/q3/scripts/*.txt, then:
   python prepare.py export --out prepared/q3
+  python prepare.py narrate --out prepared/q3
   python prepare.py ask --out prepared/q3 "What was the churn rate?"
+  python present.py --out prepared/q3          # the live presenter in your browser
 
 Run `python prepare.py <command> -h` for options.
 """
@@ -108,7 +111,7 @@ def do_describe(d: Deck, lm, force: bool) -> None:
     from presenter.describe import describe
 
     d.need("slides")
-    t = stage("2/5 describe slides with Qwen3-VL-8B (GPU)")
+    t = stage("2/6 describe slides with Qwen3-VL-8B (GPU)")
     describe(d.out, d.slides, d.cfg, lm, force, d.save)
     print(f"  done in {time.perf_counter() - t:.1f}s")
 
@@ -118,7 +121,7 @@ def do_index(d: Deck, docs: list[Path] | None, lm, force: bool = False) -> None:
     from presenter.index import build_index
 
     d.need("descriptions")
-    t = stage("3/5 chunk documents + build the LanceDB index (CPU)")
+    t = stage("3/6 chunk documents + build the LanceDB index (CPU)")
     if docs is None:
         docs = [Path(p) for p in d.manifest.get("docs", [])]
     d.manifest["docs"] = [str(p.resolve()) for p in docs]
@@ -159,7 +162,7 @@ def do_export(d: Deck) -> None:
     from presenter import live_prompt
 
     d.need("descriptions")
-    stage("5/5 export for the live loop")
+    stage("5/6 export for the live loop")
     sdir = d.out / "scripts"
     for s in d.slides:  # pick up hand edits
         p = sdir / f"slide_{s['n']:03d}.txt"
@@ -209,6 +212,41 @@ def do_export(d: Deck) -> None:
         print(f"  [warn] slides without a script: {missing}")
 
 
+def do_narrate(d: Deck, force: bool = False) -> None:
+    """Read every slide's script aloud with Kokoro, ahead of time. Unchanged scripts are skipped."""
+    from presenter.speech import TTS
+
+    stage("6/6 narrate the scripts with Kokoro (CPU)")
+    sdir, adir = d.out / "scripts", d.out / "audio"
+    adir.mkdir(exist_ok=True)
+    meta_path = adir / "narration.json"
+    meta = json.loads(meta_path.read_text()) if meta_path.exists() else {}
+    tts = None
+    total = 0.0
+    for s in d.slides:
+        p = sdir / f"slide_{s['n']:03d}.txt"
+        text = p.read_text().strip() if p.exists() else ""
+        if not text:
+            print(f"  slide {s['n']:>3}: no script, skipped")
+            continue
+        wav = adir / f"slide_{s['n']:03d}.wav"
+        h = hashlib.sha256(text.encode()).hexdigest()[:16]
+        key = str(s["n"])
+        if not force and wav.exists() and meta.get(key, {}).get("hash") == h:
+            total += meta[key]["seconds"]
+            continue
+        if tts is None:
+            tts = TTS(threads=d.cfg.cpu_threads)
+        t = time.perf_counter()
+        data, secs = tts.wav_bytes(text)
+        wav.write_bytes(data)
+        meta[key] = {"hash": h, "seconds": round(secs, 2)}
+        meta_path.write_text(json.dumps(meta, indent=1))
+        total += secs
+        print(f"  slide {s['n']:>3}: {secs:5.1f}s of audio in {time.perf_counter() - t:.1f}s")
+    print(f"  narration: {total / 60:.1f} min in {adir}")
+
+
 def do_status(d: Deck) -> None:
     print(f"Prepared deck: {d.out}")
     print(f"  title: {d.title}\n  deck: {d.manifest.get('deck', '-')}")
@@ -221,6 +259,8 @@ def do_status(d: Deck) -> None:
     print(f"  index: {idx.get('rows', 0)} rows ({idx.get('doc_chunks', 0)} document chunks, "
           f"{idx.get('untagged_doc_chunks', 0)} without a slide tag)" if idx else "  index: not built")
     print(f"  live export: {'yes' if (d.out / 'live' / 'deck.json').exists() else 'no'}")
+    adir = d.out / "audio"
+    print(f"  narration: {len(list(adir.glob('slide_*.wav'))) if adir.exists() else 0}/{n} slides")
 
 
 def do_query(d: Deck, question: str, k: int, top_n: int, rerank: bool) -> None:
@@ -242,72 +282,26 @@ def do_query(d: Deck, question: str, k: int, top_n: int, rerank: bool) -> None:
 
 
 def do_ask(d: Deck, lm, question: str, current: int, top_n: int, rerank: bool) -> None:
-    """Dry run of one live Q&A turn (no audio): retrieve -> tool call -> tool result -> answer."""
-    from presenter import live_prompt
-    from presenter.index import Retriever
+    """Dry run of one live Q&A turn (no audio): search -> slide tool -> checks -> answer."""
+    from presenter.qa import QA
 
     d.need("index")
     if not (d.out / "live" / "system_prompt.txt").exists():
         do_export(d)
-    model = lm.ensure("llm", d.cfg.live_context)
-    r = Retriever(d.out, d.cfg, rerank=rerank)
-    r.search("warm up", top_n=top_n)
-    sys_msg = {"role": "system", "content": (d.out / "live" / "system_prompt.txt").read_text()}
-    tools = json.loads((d.out / "live" / "tools.json").read_text())
-    lm.chat(model, [sys_msg, {"role": "user", "content": "warm up"}], max_tokens=1, tools=tools)
-
-    t0 = time.perf_counter()
-    hits, tr = r.search(question, top_n=top_n)
-    code_slide = r.best_slide(hits)
-    stay = tr["stay"] and not live_prompt.is_navigation(question)
-    if stay:  # no slide covers it: stay here and answer from the documents, no tool call
-        tools = None
-        turn = live_prompt.user_turn_stay(question, current, hits)
-    else:
-        turn = live_prompt.user_turn(question, current, hits)
-    msgs = [sys_msg, {"role": "user", "content": turn}]
-    first = lm.chat(model, msgs, max_tokens=300, temperature=0.2, tools=tools)
+    qa = QA(d.out, d.cfg, lm, rerank=rerank, top_n=top_n)
+    qa.warm_up()
+    t = qa.ask(question, current)
+    tm = t.timings
     print(f"\nQ: {question}   (showing slide {current})")
-    print(f"retrieval {tr['total_s']:.2f}s (rerank {tr['rerank_s']:.2f}s); top hit's slide tag: {code_slide}; "
-          f"closest slide similarity {tr['slide_sim']:.2f}"
-          + (f" < {d.cfg.stay_below_sim}: no slide covers it, staying on slide {current}" if stay else ""))
-    if stay:
-        print(f"answer in {first.seconds:.2f}s, prompt {first.prompt_tokens} tokens (no tool call, slide unchanged)")
-        print(f"\nA: {first.text}")
-        return
-    print(f"tool call in {first.seconds:.2f}s, prompt {first.prompt_tokens} tokens: {first.tool_calls or 'none'}")
-    if first.reasoning:
-        print(f"  [warn] thinking text produced ({len(first.reasoning)} chars): thinking should be off live")
-    if not first.tool_calls:
-        print(f"  answer without a tool: {first.text}")
-        return
-    name, args = first.tool_calls[0]
-    n = {"go_to_slide": args.get("n"), "next_slide": current + 1, "previous_slide": current - 1,
-         "resume_presentation": current}.get(name, current)
-    try:
-        n = max(1, min(len(d.slides), int(n)))
-    except (TypeError, ValueError):
-        n = current
-    msgs.append({"role": "assistant", "content": None, "tool_calls": [
-        {"id": "call_0", "type": "function", "function": {"name": name, "arguments": json.dumps(args)}}]})
-    target_sim = tr["slide_sims"].get(n, 0.0)
-    if name == "go_to_slide" and n != current and target_sim < d.cfg.move_min_sim:
-        # The slide it picked doesn't match the question: keep the current slide.
-        print(f"  slide {n} is not a match for the question (similarity {target_sim:.2f} < "
-              f"{d.cfg.move_min_sim}): staying on slide {current}")
-        result = live_prompt.move_refused(n, current)
-        n = current
-    else:
-        slide = d.slides[n - 1]
-        result = {"ok": True, "now_showing": n, "title": slide.get("title"), "summary": slide.get("summary"),
-                  "figures": slide.get("numbers")}
-    msgs.append({"role": "tool", "tool_call_id": "call_0", "content": json.dumps(result, ensure_ascii=False)})
-    second = lm.chat(model, msgs, max_tokens=300, temperature=0.3, tools=tools)
-    print(f"answer in {second.seconds:.2f}s ({second.completion_tokens} tokens); "
-          f"end to end {time.perf_counter() - t0:.2f}s (LLM not streamed here)")
-    if code_slide and name == "go_to_slide" and code_slide != n:
-        print(f"  [note] LLM chose slide {n}, retrieval's top hit is tagged slide {code_slide}")
-    print(f"\nA: {second.text}")
+    print(f"search {tm['search_s']:.2f}s; closest slide similarity {tm['slide_sim']:.2f}")
+    if "tool_s" in tm:
+        print(f"tool call in {tm['tool_s']:.2f}s: {t.action}")
+    if t.note:
+        print(f"  staying on slide {current}: {t.note}")
+    print(f"slide now: {t.slide}" + ("   (resume the talk)" if t.resume else ""))
+    if "answer_s" in tm:
+        print(f"answer in {tm['answer_s']:.2f}s; end to end {tm['total_s']:.2f}s (LLM not streamed here)")
+    print(f"\nA: {t.answer}")
 
 
 # ---- CLI --------------------------------------------------------------------------
@@ -344,6 +338,8 @@ def main() -> int:
     p.add_argument("--overwrite-edits", action="store_true", help="also replace scripts you edited")
     p.add_argument("--no-think", action="store_true", help="thinking off (faster, usually a bit flatter)")
     common(sub.add_parser("export", help="5. files for the live loop + review.md"))
+    p = common(sub.add_parser("narrate", help="6. Kokoro reads each script aloud -> audio/"))
+    p.add_argument("--force", action="store_true", help="redo every slide, not only changed scripts")
     common(sub.add_parser("status", help="what has been prepared"))
     p = common(sub.add_parser("query", help="test retrieval (CPU only)"))
     p.add_argument("question"); p.add_argument("--k", type=int, default=15); p.add_argument("--top", type=int, default=5)
@@ -374,14 +370,26 @@ def main() -> int:
         client = lm()
         print(f"Output: {out}   LM Studio: {cfg.base_url}   "
               f"model management: {'lms' if client.manage else 'manual (load models yourself)'}")
-        do_render(d, a.deck, a.force)
-        do_describe(d, client, a.force)
-        do_index(d, a.docs, client, a.force)
-        do_scripts(d, client, a.redo_scripts, a.overwrite_edits)
-        do_export(d)
-        print(f"\nAll stages done in {(time.perf_counter() - t0) / 60:.1f} min.")
+        steps = [("1 render slides", lambda: do_render(d, a.deck, a.force)),
+                 ("2 describe slides (Qwen3-VL)", lambda: do_describe(d, client, a.force)),
+                 ("3 read documents + index", lambda: do_index(d, a.docs, client, a.force)),
+                 ("4 write scripts (Qwen3-8B)", lambda: do_scripts(d, client, a.redo_scripts, a.overwrite_edits)),
+                 ("5 export live files", lambda: do_export(d)),
+                 ("6 record narration (Kokoro)", lambda: do_narrate(d, a.force))]
+        took = []
+        for name, run in steps:
+            ts = time.perf_counter()
+            run()
+            took.append((name, time.perf_counter() - ts))
+        print("\nTime per step (includes loading models):")
+        for name, secs in took:
+            print(f"  {name:<32} {secs // 60:3.0f} min {secs % 60:4.1f} s")
+        total = time.perf_counter() - t0
+        print(f"  {'total':<32} {total // 60:3.0f} min {total % 60:4.1f} s")
+        print(f"\nAll stages done in {total / 60:.1f} min.")
         print(f"Next: read {out / 'review.md'}, edit scripts in {out / 'scripts'}/, then "
-              f"`python prepare.py export --out {out}`.")
+              f"`python prepare.py export --out {out}` and `python prepare.py narrate --out {out}`.\n"
+              f"Then present: `python present.py --out {out}`.")
         if client.manage:
             print(f"Before the talk, reload Qwen3-8B with the live settings: "
                   f"lms unload --all && lms load <qwen3-8b key> --gpu max --context-length {cfg.live_context} "
@@ -396,6 +404,8 @@ def main() -> int:
         do_scripts(d, lm(), a.redo, a.overwrite_edits)
     elif a.cmd == "export":
         do_export(d)
+    elif a.cmd == "narrate":
+        do_narrate(d, a.force)
     elif a.cmd == "status":
         do_status(d)
     elif a.cmd == "query":
