@@ -1,0 +1,25 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+
+# Your own decks, source documents and everything prepare.py builds from them
+sources/
+prepared/
+
+# Local settings (copy prep.example.toml to prep.toml)
+prep.toml
+
+# Raw benchmark output and logs from your own runs (summaries live in docs/benchmarks.md)
+tools.json
+whisper.json
+roundtrips.json
+*.log
+
+# Private working notes
+notes/
+
+# Editors and OS
+.vscode/
+.idea/
+.DS_Store

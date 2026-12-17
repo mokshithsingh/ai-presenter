@@ -1,0 +1,153 @@
+# Benchmarks
+
+Measured in December 2026 on one laptop, plugged in, with the `performance` power profile:
+
+- **CPU:** Intel i7-13620H (6 performance cores, 4 efficiency cores). Speech, embeddings and search are pinned to the performance cores with `taskset`.
+- **GPU:** RTX 4060 Laptop, 8 GB, held at 80 W by the laptop's firmware.
+- **Software:** LM Studio with Qwen3-8B Q4_K_M and Qwen3-VL-8B, Python 3.12, CPU-only PyTorch, faster-whisper 1.2.1, Kokoro 0.9.4, Qwen3-Embedding-0.6B.
+
+Running on battery made the language model 35–45% slower and Whisper about 10% slower, so plug in before a talk.
+
+## Reply delay, end to end (estimate)
+
+From the moment the person stops talking to the presenter's first spoken word, adding up the measured stages below:
+
+| Stage | Time |
+|---|---|
+| Whisper small.en on the GPU, last 3 s chunk | 0.07 s (0.72 s on the CPU) |
+| Embed the question | 0.07–0.14 s |
+| Search the index, no reranker | ~0.03 s |
+| Qwen3-8B changes the slide (tool call complete) | 0.56 s |
+| Qwen3-8B first answer token | 0.15 s |
+| Kokoro speaks the first sentence (not yet measured end to end) | ~0.55 s |
+| **Total** | **about 1.45 s** (2.1 s with Whisper on the CPU) |
+
+This assumes the answer is spoken sentence by sentence while it's generated. With Whisper on the GPU, the slide change and the first spoken sentence are now the largest pieces.
+
+## Qwen3-8B: slide tool calling
+
+`test_tool_calling.py --repeat 3`: a made-up 10-slide deck with slide 5 showing, 10 audience questions, 4 tools. Full GPU offload, 8K context, thinking off.
+
+| Metric | Median | p90 |
+|---|---|---|
+| Time to first token | 0.31 s | 0.32 s |
+| Tool call complete (when the slide can change) | 0.51 s | 0.56 s |
+| Question to full answer, 18 runs | 1.30 s | 1.69 s |
+
+- **Accuracy on the made-up deck:** 24 of 30 calls right (80%) with the first prompt. The misses were questions about a slide next to the current one, where the model called `previous_slide` instead of `go_to_slide`. The live prompt now requires `go_to_slide` for every content question; see the next section for how it does on a real deck.
+- Answers ran at about 54 tokens per second, close to the GPU's memory-bandwidth limit, so more GPU power wouldn't make them faster.
+- VRAM with Qwen3-8B loaded: 5.9 GB of 8.
+
+## Picking the slide for a question
+
+`eval_slides.py` on a real 14-slide deck with its 14-page documentation: 44 audience requests, each made while a different slide was showing. 31 are about slide content, 9 are answered only in the documentation, and 4 ask to move on or go back. Each LLM mode ran every question 3 times (2 for hybrid).
+
+| Method | Deck questions | Documentation-only | Median time |
+|---|---|---|---|
+| Search only (top hit's slide) | 21/31 (68%) | 0/9 | 0.09 s |
+| Search only, with reranker | 25/31 (81%) | 0/9 | 9.4 s |
+| **Qwen3-8B with the live prompt (current design)** | **87/93 (94%)** | 3/27 (11%) | 0.61 s |
+| Hybrid: search suggests a slide, Qwen3-8B confirms | 57/62 (92%) | 2/18 (11%) | 0.66 s |
+| Live prompt + "no close slide" note from search | 90/93 (97%) | 3/27 (11%) | 0.61 s |
+| Stay on the slide when no slide is a close match | 84/93 (90%) | 15/27 (56%) | 0.61 s |
+| **Live design: the above, and only move to a slide that matches the question** | **84/93 (90%)** | **18/27 (67%)** | 0.61 s |
+
+All methods followed all 12 navigation requests ("next slide, please", "carry on"). Search alone can't: it followed 1 of 4.
+
+- The live prompt fixed the neighbouring-slide mistakes: 94% on a real deck, up from 80% on the made-up one.
+- The hybrid wasn't more accurate than Qwen3-8B alone, so the slide is picked by Qwen3-8B.
+- **Questions answered only in the documentation:** Qwen3-8B on its own always moves to some slide (for example the title slide for "How are user passwords stored?"), even when told to stay put. The live design decides in code instead: if no slide is a close search match (similarity under `stay_below_sim`, 0.40) and the request isn't to move on, the slide stays and Qwen3-8B answers from the documents without tools. That happens for 5 of the 9 documentation-only questions, and all 5 got correct answers. These answers also skip the tool call.
+- **Checking the target slide:** when Qwen3-8B does pick a slide, the move only happens if that slide's own records (its Qwen3-VL summary, key points and text) are at least `move_min_sim` (0.35) similar to the question. Otherwise the tool call is refused, the slide stays, and Qwen3-8B answers from the passages. For example, "How are project API keys stored on the server?" used to jump to the title slide (similarity 0.24) and now stays. This cost no slide questions: every correct move in the test was to a slide at least 0.36 similar to the question.
+- The cost of both rules: "Who built this project?" is a loose match for the title slide (0.29), so it's answered correctly but without showing slide 1. 3 documentation-only questions still move to a plausible but wrong slide (similarity 0.36–0.58), for example to the fingerprint mechanics slide for "Can a developer set their own fingerprint?".
+
+### Prompt variants
+
+Tried on the 44 requests (3 runs each), then confirmed on 18 new held-out questions written afterwards. All with both stay rules.
+
+| Prompt | 44 requests | 18 held-out |
+|---|---|---|
+| Live prompt as before | 112/132 (85%) | 42/54 (78%) |
+| Slide list with each slide's key points, not a one-line summary | 115/132 (87%) | 45/54 (83%) |
+| **Document passages without their guessed slide tags (adopted)** | **114/132 (86%)** | **45/54 (83%)** |
+| An `answer_here` tool to stay on the slide | 108/132 (82%) | not run |
+| Key points + `answer_here` + no tags | 114/132 (86%) | not run |
+
+The gains are small, about one question in each set, so prompt wording isn't where the remaining errors come from. Dropping the slide tags was adopted because it's simpler and adds no prompt tokens; the richer slide list did as well but adds about 550 tokens per question. The extra "stay" tool made things worse: Qwen3-8B used it for questions a slide did answer.
+
+### Search quality, with and without the reranker
+
+| | Right slide's text is the top hit | In the top 5 passages | Time |
+|---|---|---|---|
+| Vector search | 21/31 | 29/31 | 0.09 s |
+| With bge-reranker-v2-m3 | 28/31 | 30/31 | 9.4 s |
+
+The reranker puts the best passage first far more often, but Qwen3-8B reads all 5 passages, and they already contain the right one 29 times out of 31. The live loop runs without the reranker.
+
+## Speech to text: Whisper on the GPU
+
+`bench_whisper.py --device cuda`, int8_float16, with Qwen3-8B loaded in LM Studio at the same time:
+
+| Model | 2 s chunk | 3 s chunk | VRAM | Word error rate |
+|---|---|---|---|---|
+| **small.en** | **0.07 s** | **0.07 s** | 0.4 GB | 0% |
+| distil-large-v3 | 0.20 s | 0.20 s | 0.9 GB | 0% |
+| large-v3-turbo | 0.21 s | 0.21 s | 1.0 GB | 0% |
+
+- With small.en loaded too, the GPU holds 5.7 of 8 GB.
+- Qwen3-8B's tool call took 0.577 s alone and 0.573 s with Whisper transcribing on the same GPU between calls, so sharing the GPU costs nothing measurable.
+- Whisper therefore runs on the GPU: 10 times faster than on the CPU. The larger models stay an option if real voices need more accuracy.
+
+## Speech to text: Whisper on the CPU (for comparison)
+
+`bench_whisper.py`, int8, 6 threads, beam size 1, 3 synthetic questions spoken by Kokoro (15 s of audio).
+
+| Model | Load | 2 s chunk | 3 s chunk | Word error rate |
+|---|---|---|---|---|
+| **small.en** | 0.85 s | **0.70 s** | **0.72 s** | 0% |
+| distil-large-v3 | 1.49 s | 2.98 s | 2.98 s | 0% |
+
+small.en is the choice: distil-large-v3 is about 4 times slower and was no more accurate here. A 2 s chunk costs almost as much as a 3 s one, because Whisper always processes a 30-second window, so shorter chunks don't help much. Synthetic speech is easier than a real voice; a test with real voices is still to do.
+
+## Text to speech: Kokoro
+
+| Metric | Result |
+|---|---|
+| Real-time factor (time to synthesize ÷ audio length) | 0.27–0.30 |
+| Load, cached | 1.2–1.5 s |
+
+## Preparation pipeline
+
+A 14-slide deck with one 14-page source document:
+
+| Stage | Result | Time |
+|---|---|---|
+| Render | 14 slide images | 1.5 s |
+| Describe (Qwen3-VL-8B, GPU) | 8–10 s per slide; VRAM peak 7.55 GB of 8 | ~2.5 min |
+| Index (CPU) | 51 records, 25 of 26 document chunks matched to a slide | 37.8 s |
+| Scripts (Qwen3-8B, thinking on, 16K context) | 11–18 s per slide, ~9.5 minutes of talk | 3.8 min |
+
+Reading source documents: a text PDF, Word, Excel, CSV and HTML file each take well under a second. A scanned page or image read by Qwen3-VL takes about 4 s for a sparse page and 13 s for a dense one.
+
+### Embedding: number format
+
+Qwen3-Embedding-0.6B first loaded in bfloat16, which this CPU has no fast path for. Loading it as float32 fixed that:
+
+| Setup | 16 records | One question |
+|---|---|---|
+| **float32, 6 threads (used)** | **11.6 s** | **72 ms** |
+| float32, 12 threads | 11.8 s | 76 ms |
+| bfloat16, 6 threads | 58.6 s | 241 ms |
+
+12 threads were no faster than 6.
+
+### Search: reranker cost
+
+Median time per question over 4 questions:
+
+| Setup | Time |
+|---|---|
+| **No reranker** | **97 ms** |
+| bge-reranker-base, 8 passages | 1.5 s |
+| bge-reranker-v2-m3, 15 passages | 9.5 s |
+
+Every reranker setup is too slow for a live answer on this CPU, so the live loop will search without one.

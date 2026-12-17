@@ -1,0 +1,9 @@
+# Extra packages for the preparation pipeline (step 4), on top of requirements.txt.
+# Install inside the venv, keeping CPU-only torch:
+#   pip install -r requirements-prep.txt -c .torch-constraint.txt
+markitdown[docx,pptx,xlsx,xls]>=0.1.3  # reads source documents: Word, PowerPoint, Excel, CSV, JSON,
+                                       # HTML, EPUB, Markdown, text... (images/scans go to Qwen3-VL)
+pypdfium2>=4.30      # render PDF slides to PNG, read PDF text page by page (no system packages needed)
+python-pptx>=1.0     # slide text + speaker notes from .pptx decks
+pillow
+pyarrow              # LanceDB table schema (normally installed with lancedb)

@@ -1,0 +1,40 @@
+# Copy to prep.toml and change what you need. Everything here is optional.
+# Settings are saved per deck in prepared/<deck>/manifest.json.
+
+[lmstudio]
+base_url = "http://localhost:1234/v1"
+manage_models = "auto"        # "auto": load/unload with `lms` (one model at a time). "off": you load them.
+# Exact keys from `lms ls` if auto-detection picks the wrong one:
+# vl_model_key = "qwen/qwen3-vl-8b"
+# llm_model_key = "qwen/qwen3-8b"
+llm_identifier = "qwen3-8b"   # same name test_tool_calling.py uses
+vl_context = 8192
+script_context = 16384        # offline only, for thinking room
+live_context = 8192
+
+[slides]
+render_width = 1920           # PNG width for display
+vl_max_side = 1280            # size sent to Qwen3-VL (~900 image tokens for 16:9)
+
+[documents]
+chunk_words = 220
+chunk_overlap_words = 40
+
+[retrieval]
+embed_model = "Qwen/Qwen3-Embedding-0.6B"
+reranker_model = "BAAI/bge-reranker-v2-m3"   # or "BAAI/bge-reranker-base" for speed
+cpu_threads = 4
+tag_min_sim = 0.40            # lower it if many document chunks end up with no slide tag
+tag_margin = 0.04
+tag_max = 3
+stay_below_sim = 0.40         # live Q&A: no slide this similar to the question -> stay on the current slide
+move_min_sim = 0.35           # live Q&A: only move to a slide at least this similar to the question
+
+[scripts]
+presenter_name = "Alex"
+audience = "the leadership team"
+words_per_slide = 110         # ~45 s per slide at 150 words/min
+words_title_slide = 60
+script_thinking = true
+script_temperature = 0.6
+style_notes = "Confident and friendly. Avoid jargon."

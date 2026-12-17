@@ -1,0 +1,19 @@
+# Install torch FIRST from the CPU index (setup_env.sh does this):
+#   pip install torch --index-url https://download.pytorch.org/whl/cpu
+# then: pip install -r requirements.txt -c .torch-constraint.txt --extra-index-url https://download.pytorch.org/whl/cpu
+
+openai>=1.40          # client for LM Studio's OpenAI-compatible server
+faster-whisper>=1.1   # STT (CTranslate2, int8 on CPU)
+silero-vad>=5.1       # voice activity detection
+kokoro>=0.9           # TTS (Kokoro-82M), needs espeak-ng installed
+soundfile
+sounddevice           # mic / speaker, needs portaudio
+numpy
+sentence-transformers # Qwen3-Embedding-0.6B + reranker on CPU
+lancedb               # vector store
+websockets            # reveal.js slide control
+
+# Whisper runs on the GPU next to Qwen3-8B (0.07 s per chunk, ~0.4 GB VRAM). These are only
+# the CUDA libraries ctranslate2 needs; torch stays CPU-only.
+nvidia-cublas-cu12
+nvidia-cudnn-cu12>=9,<10
