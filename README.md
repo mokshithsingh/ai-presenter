@@ -23,30 +23,38 @@ How it's built: see [docs/PROJECT.md](docs/PROJECT.md). Measured speeds: see [do
 - LM Studio with the `lms` command.
 - System packages: `espeak-ng` and `portaudio19-dev`. LibreOffice is optional, for PowerPoint decks and old Office files.
 
-## Files
+## Project layout
 
-| File | What it does |
-|---|---|
-| `setup_env.sh` | Creates `.venv` with CPU-only PyTorch and every package, then runs `check_env.py` |
-| `requirements.txt`, `requirements-prep.txt` | Python packages for the live parts and for the preparation pipeline |
-| `check_env.py` | Checks packages, CPU-only torch, audio, P-cores, VRAM and the LM Studio server |
-| `prepare.py` | The preparation pipeline: render, describe, index, scripts, export |
-| `presenter/` | Pipeline code: `render`, `describe`, `docs`, `index`, `scripts`, `live_prompt`, `lmstudio`, `config` |
-| `prep.example.toml` | Settings; copy it to `prep.toml` |
-| `test_tool_calling.py` | Benchmark: does Qwen3-8B call the right slide tool, and how fast |
-| `bench_whisper.py` | Benchmark: Whisper models on the GPU or CPU, plus Kokoro speed |
-| `eval_slides.py` | Benchmark: how often the right slide is chosen, on a question set you write for your deck |
+```
+prepare.py              the preparation pipeline: render, describe, index, scripts, export
+presenter/              the code: render, describe, docs, index, scripts, live_prompt, lmstudio, config
+prep.example.toml       settings; copy it to prep.toml
+requirements.txt        Python packages for the live parts
+requirements-prep.txt   extra packages for the preparation pipeline
+setup/
+  setup_env.sh          creates .venv with CPU-only PyTorch and every package, then runs check_env.py
+  check_env.py          checks packages, CPU-only torch, audio, P-cores, VRAM and the LM Studio server
+bench/
+  tool_calling.py       does Qwen3-8B call the right slide tool, and how fast
+  whisper_speed.py      Whisper models on the GPU or CPU, plus Kokoro speed
+  slide_choice.py       how often the right slide is chosen, on questions you write for your deck
+docs/
+  PROJECT.md            how it's built
+  benchmarks.md         measured speeds and accuracy
+```
+
+Your own files stay out of git: decks and documents in `sources/`, pipeline output in `prepared/`, benchmark output in `results/`, and your `prep.toml`.
 
 ## 1. Install
 
 ```bash
-bash setup_env.sh                       # or: PYTHON=python3.12 bash setup_env.sh
+bash setup/setup_env.sh                 # or: PYTHON=python3.12 bash setup/setup_env.sh
 source .venv/bin/activate
 pip install -r requirements-prep.txt -c .torch-constraint.txt
 cp prep.example.toml prep.toml          # set presenter_name, audience, words_per_slide
 ```
 
-`setup_env.sh` checks the Python version, installs `espeak-ng` and `portaudio19-dev` with apt if they're missing, installs **CPU-only torch** and pins it so no other package can pull in a CUDA build, then runs `check_env.py`. Run `python check_env.py` again at any time. It prints OK, WARN or FAIL for each check, and the exact `taskset -c ...` line for your CPU's performance cores.
+`setup/setup_env.sh` checks the Python version, installs `espeak-ng` and `portaudio19-dev` with apt if they're missing, installs **CPU-only torch** and pins it so no other package can pull in a CUDA build, then runs `check_env.py`. Run `python setup/check_env.py` again at any time. It prints OK, WARN or FAIL for each check, and the exact `taskset -c ...` line for your CPU's performance cores.
 
 Optional LibreOffice parts, for these file types:
 
@@ -146,14 +154,14 @@ prepared/q3_review/
 Plug the laptop in and set the performance power profile first (`powerprofilesctl set performance`).
 
 ```bash
-python test_tool_calling.py --repeat 3 --json tools.json          # slide-tool accuracy and speed
-python bench_whisper.py --device cuda --json whisper.json         # Whisper on the GPU, next to Qwen3-8B
-taskset -c 0-11 python bench_whisper.py --json whisper_cpu.json     # the same on the CPU
-python bench_whisper.py --device cuda --record 8                    # with your own voice
-python eval_slides.py --out prepared/q3_review --questions my_questions.json   # slide choice
+python bench/tool_calling.py --repeat 3 --json results/tools.json         # slide-tool accuracy and speed
+python bench/whisper_speed.py --device cuda --json results/whisper.json        # Whisper on the GPU, next to Qwen3-8B
+taskset -c 0-11 python bench/whisper_speed.py --json results/whisper_cpu.json    # the same on the CPU
+python bench/whisper_speed.py --device cuda --record 8                   # with your own voice
+python bench/slide_choice.py --out prepared/q3_review --questions my_questions.json   # slide choice
 ```
 
-`test_tool_calling.py` asks Qwen3-8B 10 audience questions about a made-up 10-slide deck and checks each tool call. `bench_whisper.py` times each Whisper model on 2 s and 3 s chunks and measures the word error rate. `eval_slides.py` takes questions with the slide that should answer each one (the format is in the script's help) and reports how often each method gets it right. Results from the test laptop are in [docs/benchmarks.md](docs/benchmarks.md).
+`bench/tool_calling.py` asks Qwen3-8B 10 audience questions about a made-up 10-slide deck and checks each tool call. `bench/whisper_speed.py` times each Whisper model on 2 s and 3 s chunks and measures the word error rate. `bench/slide_choice.py` takes questions with the slide that should answer each one (the format is in the script's help) and reports how often each method gets it right. Results from the test laptop are in [docs/benchmarks.md](docs/benchmarks.md).
 
 ## Tuning
 

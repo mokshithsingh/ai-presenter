@@ -26,7 +26,7 @@ This assumes the answer is spoken sentence by sentence while it's generated. Wit
 
 ## Qwen3-8B: slide tool calling
 
-`test_tool_calling.py --repeat 3`: a made-up 10-slide deck with slide 5 showing, 10 audience questions, 4 tools. Full GPU offload, 8K context, thinking off.
+`bench/tool_calling.py --repeat 3`: a made-up 10-slide deck with slide 5 showing, 10 audience questions, 4 tools. Full GPU offload, 8K context, thinking off.
 
 | Metric | Median | p90 |
 |---|---|---|
@@ -40,7 +40,7 @@ This assumes the answer is spoken sentence by sentence while it's generated. Wit
 
 ## Picking the slide for a question
 
-`eval_slides.py` on a real 14-slide deck with its 14-page documentation: 44 audience requests, each made while a different slide was showing. 31 are about slide content, 9 are answered only in the documentation, and 4 ask to move on or go back. Each LLM mode ran every question 3 times (2 for hybrid).
+`bench/slide_choice.py` on a real 14-slide deck with its 14-page documentation: 44 audience requests, each made while a different slide was showing. 31 are about slide content, 9 are answered only in the documentation, and 4 ask to move on or go back. Each LLM mode ran every question 3 times (2 for hybrid).
 
 | Method | Deck questions | Documentation-only | Median time |
 |---|---|---|---|
@@ -85,7 +85,7 @@ The reranker puts the best passage first far more often, but Qwen3-8B reads all 
 
 ## Speech to text: Whisper on the GPU
 
-`bench_whisper.py --device cuda`, int8_float16, with Qwen3-8B loaded in LM Studio at the same time:
+`bench/whisper_speed.py --device cuda`, int8_float16, with Qwen3-8B loaded in LM Studio at the same time:
 
 | Model | 2 s chunk | 3 s chunk | VRAM | Word error rate |
 |---|---|---|---|---|
@@ -99,7 +99,7 @@ The reranker puts the best passage first far more often, but Qwen3-8B reads all 
 
 ## Speech to text: Whisper on the CPU (for comparison)
 
-`bench_whisper.py`, int8, 6 threads, beam size 1, 3 synthetic questions spoken by Kokoro (15 s of audio).
+`bench/whisper_speed.py`, int8, 6 threads, beam size 1, 3 synthetic questions spoken by Kokoro (15 s of audio).
 
 | Model | Load | 2 s chunk | 3 s chunk | Word error rate |
 |---|---|---|---|---|

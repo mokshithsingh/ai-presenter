@@ -11,9 +11,7 @@ prepared/
 prep.toml
 
 # Raw benchmark output and logs from your own runs (summaries live in docs/benchmarks.md)
-tools.json
-whisper.json
-roundtrips.json
+results/
 *.log
 
 # Private working notes

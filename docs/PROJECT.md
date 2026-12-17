@@ -209,9 +209,8 @@ Settings are layered: defaults in `presenter/config.py`, then the deck's saved `
 | `presenter/index.py` | Stage 3: embeddings, slide tagging, LanceDB, `Retriever` |
 | `presenter/scripts.py` | Stage 4 |
 | `presenter/live_prompt.py` | Live system prompt, tools and user turn |
-| `check_env.py`, `setup_env.sh` | Environment setup and checks |
-| `test_tool_calling.py`, `bench_whisper.py` | Benchmarks for the live parts (`bench_whisper.py --device cuda` for the GPU) |
-| `eval_slides.py` | Measures slide choice on a question set with known answers |
+| `setup/` | `setup_env.sh` and `check_env.py`: environment setup and checks |
+| `bench/` | Benchmarks: `tool_calling.py` (slide tools), `whisper_speed.py` (`--device cuda` for the GPU), `slide_choice.py` (slide choice on a question set with known answers) |
 
 ## Extending
 

@@ -10,9 +10,9 @@ It times every request (time to first token, time to the complete tool call, tot
 and does one full round trip (tool call -> tool result -> spoken answer).
 
 Usage:
-  python test_tool_calling.py                     # auto-detect the Qwen3-8B model id
-  python test_tool_calling.py --model qwen/qwen3-8b --repeat 3
-  python test_tool_calling.py --json results.json # also save raw results
+  python bench/tool_calling.py                     # auto-detect the Qwen3-8B model id
+  python bench/tool_calling.py --model qwen/qwen3-8b --repeat 3
+  python bench/tool_calling.py --json results.json # also save raw results
 
 Exit code 0 if pass rate >= --min-pass (default 0.9).
 """

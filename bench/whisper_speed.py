@@ -10,13 +10,13 @@ For each model it measures:
 
 Audio: by default it synthesises test questions with Kokoro (also timed, so you get a Kokoro number
 for free), falling back to espeak-ng. Your own voice is a better test:
-  python bench_whisper.py --record 8                 # record 8 s from the mic, you read REFERENCE aloud
-  python bench_whisper.py --audio my.wav --reference "what I said"
+  python bench/whisper_speed.py --record 8                 # record 8 s from the mic, you read REFERENCE aloud
+  python bench/whisper_speed.py --audio my.wav --reference "what I said"
 
 Settings follow the plan: device=cpu, compute_type=int8, cpu_threads=6, beam_size=1, language=en.
 --device cuda runs Whisper on the GPU instead (int8_float16), next to whatever LM Studio has loaded,
 and reports the VRAM it takes. It needs: pip install nvidia-cublas-cu12 "nvidia-cudnn-cu12>=9,<10"
-Run it pinned to P-cores like the real thing, e.g.:  taskset -c 0-11 python bench_whisper.py
+Run it pinned to P-cores like the real thing, e.g.:  taskset -c 0-11 python bench/whisper_speed.py
 """
 from __future__ import annotations
 

@@ -9,7 +9,7 @@ Checks:
   * GPU VRAM now (nvidia-smi) and which processes hold it
   * LM Studio server reachable, which models are loaded
 
-Usage:  python check_env.py [--base-url http://localhost:1234/v1]
+Usage:  python setup/check_env.py [--base-url http://localhost:1234/v1]
 Exit code 0 = all required checks passed.
 """
 from __future__ import annotations

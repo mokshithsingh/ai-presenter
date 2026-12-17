@@ -16,7 +16,7 @@ Questions file (JSON): {"questions": [{"q": ..., "current": 5, "best": [6], "sta
 "doc_only": false}, ...]}. A pick is right if it is in `best`, or if it stays on the current
 slide and `stay_ok` is true (the answer is only in the documents).
 
-  python eval_slides.py --out prepared/<deck> --questions prepared/<deck>/eval_questions.json
+  python bench/slide_choice.py --out prepared/<deck> --questions prepared/<deck>/eval_questions.json
 """
 from __future__ import annotations
 
@@ -26,8 +26,12 @@ import statistics
 import time
 from pathlib import Path
 
-from presenter import live_prompt
-from presenter.config import Config
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # run from anywhere: find presenter/
+
+from presenter import live_prompt  # noqa: E402
+from presenter.config import Config  # noqa: E402
 
 
 def hybrid_turn(question: str, current: int, hits: list[dict], suggested: int | None, slides: list[dict]) -> str:

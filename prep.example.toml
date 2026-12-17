@@ -7,7 +7,7 @@ manage_models = "auto"        # "auto": load/unload with `lms` (one model at a t
 # Exact keys from `lms ls` if auto-detection picks the wrong one:
 # vl_model_key = "qwen/qwen3-vl-8b"
 # llm_model_key = "qwen/qwen3-8b"
-llm_identifier = "qwen3-8b"   # same name test_tool_calling.py uses
+llm_identifier = "qwen3-8b"   # same name bench/tool_calling.py uses
 vl_context = 8192
 script_context = 16384        # offline only, for thinking room
 live_context = 8192
