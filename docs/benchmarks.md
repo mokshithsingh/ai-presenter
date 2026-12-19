@@ -66,6 +66,19 @@ LM Studio keeps what the model read for the last request (one slot, `--parallel 
 | First answer words, Pocket TTS | 2.46 s | **1.73 s** |
 | First answer words, Kokoro | 3.17 s | 2.45 s |
 
+### Pocket TTS built into the presenter (December 19)
+
+The presenter now speaks with Pocket TTS and streams each answer to the page in 80 ms pieces (16-bit, 24 kHz, over the websocket), played back to back with the Web Audio API. Same 20 spoken questions, through the real `present.py` question code with everything loaded (Qwen3-8B at 8K, Whisper on the GPU), timed from the end of the question:
+
+| | Median |
+|---|---|
+| Opener audio sent | 0.08 s |
+| First audio of the real answer | **1.75 s** |
+| Whole answer written and spoken audio sent | 4.6 s |
+| Speech per answer, including "Any more questions?" | 21.4 s |
+
+"Any more questions?" followed all 20 answers. Peak memory: GPU 5.8 of 8 GB, system RAM 8.7 of 15 GB. The narration (11.7 minutes, 14 slides) was re-recorded in the cloned voice in about 1.7 minutes.
+
 ### Voice cloning models compared (same reference voice, next to Qwen3-8B)
 
 | Model | Licence | GPU memory | First sound | Fits with Qwen3-8B 8K + Whisper on the GPU |

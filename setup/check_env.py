@@ -52,7 +52,7 @@ def check_python() -> None:
 def check_packages() -> None:
     pkgs = {
         "openai": "openai", "faster_whisper": "faster-whisper", "ctranslate2": "ctranslate2",
-        "silero_vad": "silero-vad", "kokoro": "kokoro", "soundfile": "soundfile",
+        "silero_vad": "silero-vad", "kokoro": "kokoro", "pocket_tts": "pocket-tts", "soundfile": "soundfile",
         "sounddevice": "sounddevice", "sentence_transformers": "sentence-transformers",
         "lancedb": "lancedb", "websockets": "websockets", "numpy": "numpy",
     }

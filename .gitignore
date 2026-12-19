@@ -21,3 +21,6 @@ notes/
 .vscode/
 .idea/
 .DS_Store
+
+# Voice samples to clone (only with the owner's permission)
+voices/

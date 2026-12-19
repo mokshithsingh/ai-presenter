@@ -10,10 +10,10 @@ What it does today:
 - Reads the talk's source documents (Word, PDF, Excel, HTML, Markdown, scans, images and more) and builds a **LanceDB** search index with **Qwen3-Embedding-0.6B**, tagging each passage with the slides it belongs to.
 - Writes a spoken script for every slide with **Qwen3-8B**, for you to review and edit.
 - Builds the live Q&A system prompt and slide tools (`go_to_slide`, `next_slide`, `previous_slide`, `resume_presentation`).
-- Records the narration ahead of time with **Kokoro**.
-- Presents in your browser (`present.py`): slides, narration, push-to-talk questions transcribed by **Whisper** on the GPU, answers spoken sentence by sentence while the rest is still being written.
+- Records the narration ahead of time with **Pocket TTS**, in a voice cloned from a short recording (or with **Kokoro**'s built-in voices).
+- Presents in your browser (`present.py`): slides, narration, push-to-talk questions transcribed by **Whisper** on the GPU, answers streamed to the page as they are spoken, while the rest is still being written. A short "Sure." plays at once, and after each answer it asks "Any more questions?".
 - Answers test questions without audio (`prepare.py ask`): it picks the slide, stays put when only the documents answer, and replies in short spoken sentences.
-- Benchmarks the live pieces: slide choice, Qwen3-8B tool calling, Whisper speech-to-text and Kokoro text-to-speech.
+- Benchmarks the live pieces: slide choice, Qwen3-8B tool calling, Whisper speech-to-text and text-to-speech.
 
 How it's built: see [docs/PROJECT.md](docs/PROJECT.md). Measured speeds: see [docs/benchmarks.md](docs/benchmarks.md).
 
@@ -81,7 +81,16 @@ sudo apt install libreoffice-writer     # .doc, .odt, .rtf documents
 sudo apt install libreoffice-calc       # .ods spreadsheets
 ```
 
-The first run downloads model weights from Hugging Face into `~/.cache/huggingface`: Qwen3-Embedding-0.6B (~1.2 GB), Whisper, Kokoro and, if you use it, the reranker.
+The first run downloads model weights from Hugging Face into `~/.cache/huggingface`: Qwen3-Embedding-0.6B (~1.2 GB), Whisper, Pocket TTS, Kokoro and, if you use it, the reranker.
+
+### The presenter's voice
+
+Pocket TTS clones the voice in `voices/presenter.wav`: a clean 5–20 second WAV recording of one person speaking. Only use a voice with its owner's permission. Its voice-cloning weights are gated on Hugging Face, so once:
+
+1. Accept the terms at https://huggingface.co/kyutai/pocket-tts (free account, approved at once).
+2. Create a "Read" token at https://huggingface.co/settings/tokens and run `hf auth login` inside the venv.
+
+To use one of Pocket's built-in voices instead, set `VOICE_SAMPLE` in `presenter/speech.py` to a name such as `"michael"` or `"alba"`. To go back to Kokoro, set `ENGINE = "kokoro"` there. After any voice change, re-record the narration with `python prepare.py narrate --out prepared/<deck>` (it redoes slides recorded in another voice).
 
 ## 2. LM Studio
 
@@ -173,7 +182,7 @@ prepared/q3_review/
 python present.py --out prepared/q3_review
 ```
 
-It loads Qwen3-8B in LM Studio, Whisper, Kokoro and the search index (about 15 s), then opens http://localhost:8765. Click **Start the talk**; the narration plays slide by slide.
+It loads Qwen3-8B in LM Studio, Whisper, the voice and the search index (about 15 s), then opens http://localhost:8765. Click **Start the talk**; the narration plays slide by slide.
 
 | Key | What it does |
 |---|---|
@@ -213,6 +222,7 @@ python bench/slide_choice.py --out prepared/q3_review --questions my_questions.j
 - **`lms: command not found`:** run `~/.lmstudio/bin/lms bootstrap` and open a new terminal.
 - **Scripts can't reach `localhost:1234` but curl can:** a proxy variable is set. Run with `NO_PROXY=localhost,127.0.0.1`.
 - **`check_env` says torch is a CUDA build:** `pip install --force-reinstall torch --index-url https://download.pytorch.org/whl/cpu`.
+- **Pocket TTS: "We could not download the weights for the model with voice cloning":** accept the terms on its Hugging Face page and run `hf auth login` (see "The presenter's voice").
 - **Kokoro import error about spaCy `en_core_web_sm`:** `python -m spacy download en_core_web_sm`.
 - **`Could not find a downloaded Qwen3-VL-8B`:** put the exact key from `lms ls` in `prep.toml` as `vl_model_key`.
 - **`Qwen3-8B is not loaded`** with `--no-manage-models`: run the `lms load` line it prints.

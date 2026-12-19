@@ -16,7 +16,8 @@ In the page:
 You can also type a question in the box at the bottom.
 
 Models: Qwen3-8B in LM Studio (GPU) answers and picks slides, Whisper small.en transcribes on
-the GPU next to it, Kokoro speaks the answers on the CPU, Qwen3-Embedding searches on the CPU.
+the GPU next to it, Pocket TTS (or Kokoro) speaks the answers on the CPU, Qwen3-Embedding searches on
+the CPU.
 """
 from __future__ import annotations
 
@@ -25,6 +26,7 @@ import asyncio
 import itertools
 import json
 import re
+import struct
 import sys
 import time
 import webbrowser
@@ -58,15 +60,20 @@ def _short_reply(text: str, pattern: re.Pattern) -> bool:
     """True if the whole reply is made of these phrases, e.g. "No, thanks. You can continue." """
     parts = [p.strip() for p in re.split(r"[,.!?;]+|\band\b", text.lower()) if p.strip()]
     return bool(parts) and len(text.split()) <= 10 and all(pattern.fullmatch(p) for p in parts)
+def pcm16(audio: np.ndarray) -> bytes:
+    """Float audio -> 16-bit little-endian samples, as the page plays them."""
+    return (np.clip(audio, -1.0, 1.0) * 32767).astype("<i2").tobytes()
+
+
 WHISPER_VRAM_MIB = 700   # small.en int8_float16 uses ~400 MiB; keep some room
-RAM_NEEDED_MIB = 3500    # embeddings + Kokoro + Whisper + the server, on top of LM Studio
+RAM_NEEDED_MIB = 3500    # embeddings + the voice + Whisper + the server, on top of LM Studio
 
 
 class Presenter:
     def __init__(self, out: Path, cfg: Config, stt_device: str):
         from presenter.lmstudio import LMStudio
         from presenter.qa import QA
-        from presenter.speech import STT, TTS
+        from presenter.speech import ENGINE, STT, make_tts
 
         self.out = out
         self.slides = json.loads((out / "slides.json").read_text())
@@ -80,7 +87,7 @@ class Presenter:
         from presenter.speech import gpu_free_mib, ram_available_mib
 
         t = time.perf_counter()
-        print("Loading Qwen3-8B (LM Studio), search, Whisper and Kokoro ...")
+        print(f"Loading Qwen3-8B (LM Studio), search, Whisper and {'Pocket TTS' if ENGINE == 'pocket' else 'Kokoro'} ...")
         lm = LMStudio(cfg)
         loaded = lm.loaded()
         if len(loaded) > 1:
@@ -94,21 +101,20 @@ class Presenter:
                   "Close other programs using the GPU (nvidia-smi lists them) to put it back on the GPU.")
             stt_device = "cpu"
         self.stt = STT(device=stt_device, cpu_threads=cfg.cpu_threads)
-        self.tts = TTS(threads=4)
+        self.tts = make_tts(threads=cfg.cpu_threads)
+        self.voice_name = "Pocket TTS" if ENGINE == "pocket" else "Kokoro"
         self.tts.synth("Ready.")
         # Short openers, spoken the moment a question is heard, while Qwen3-8B works out the answer.
         # Made once here, so playing one costs nothing. Neutral on purpose: they must fit any question.
-        self.openers = [(t, self.tts.wav_bytes(t)[0]) for t in OPENERS]
+        self.openers = [(t, pcm16(self.tts.synth(t))) for t in OPENERS]
         self.next_opener = itertools.cycle(range(len(self.openers)))
-        self.fixed = {"followup": self.tts.wav_bytes(FOLLOWUP)[0], "goahead": self.tts.wav_bytes(GO_AHEAD)[0]}
+        self.fixed = {t: pcm16(self.tts.synth(t)) for t in (FOLLOWUP, GO_AHEAD)}
         ram, free = ram_available_mib(), gpu_free_mib()
         print(f"Ready in {time.perf_counter() - t:.0f}s (Whisper on {self.stt.device}). "
               f"Free now: {free if free is not None else '?'} MiB VRAM, {ram if ram is not None else '?'} MiB RAM.")
         if ram is not None and ram < 1500:
             print("  [warn] memory is nearly full. If the system runs out, Linux kills the biggest process, "
                   "usually LM Studio's model. Close browser tabs and editors you don't need.")
-        self.answers: dict[str, bytes] = {}   # id -> wav bytes, for the browser to fetch
-        self.ids = itertools.count(1)
         self.busy = asyncio.Lock()
 
     # ---- HTTP: page, slide images, narration and answer audio ----
@@ -129,10 +135,6 @@ class Presenter:
         elif m := re.fullmatch(r"/narration/(\d+)\.wav", path):
             p = self.out / "audio" / f"slide_{int(m.group(1)):03d}.wav"
             body, ctype = (p.read_bytes() if p.exists() else None), "audio/wav"
-        elif m := re.fullmatch(r"/answer/(\w+)\.wav", path):
-            body, ctype = self.answers.get(m.group(1)), "audio/wav"
-        elif m := re.fullmatch(r"/say/(followup|goahead)\.wav", path):
-            body, ctype = self.fixed[m.group(1)], "audio/wav"
         if body is None:
             return connection.respond(404, "Not found\n")
         headers = Headers([("Content-Type", ctype), ("Content-Length", str(len(body))),
@@ -148,7 +150,34 @@ class Presenter:
                            "audio": f"/narration/{s['n']}.wav" if has_audio else None,
                            "seconds": self.narration.get(key, {}).get("seconds")})
         return {"type": "deck", "title": self.deck.get("title"), "slides": slides, "stt": self.stt.device,
-                "followup": {"url": "/say/followup.wav", "text": FOLLOWUP}}
+                "voice": self.voice_name}
+
+    async def speak(self, ws, qid: int, text: str, pcm: bytes | None = None) -> float:
+        """Send one piece of speech: a caption, then the audio as it is made (16-bit, 24 kHz, each binary
+        message starts with the question id). Returns seconds until the first audio was sent."""
+        t = time.perf_counter()
+        await ws.send(json.dumps({"type": "say", "qid": qid, "text": text}))
+        head = struct.pack("<I", qid)
+        if pcm is not None:
+            await ws.send(head + pcm)
+            return time.perf_counter() - t
+        loop = asyncio.get_running_loop()
+        pieces: asyncio.Queue = asyncio.Queue()
+
+        def make():  # in a worker thread, so Qwen3-8B keeps writing and the server keeps answering
+            try:
+                for a in self.tts.stream(text):
+                    loop.call_soon_threadsafe(pieces.put_nowait, a)
+            finally:
+                loop.call_soon_threadsafe(pieces.put_nowait, None)
+
+        job = loop.run_in_executor(None, make)
+        first = None
+        while (a := await pieces.get()) is not None:
+            await ws.send(head + pcm16(a))
+            first = first if first is not None else time.perf_counter() - t
+        await job
+        return first if first is not None else time.perf_counter() - t
 
     # ---- websocket: one browser tab drives the talk ----
     async def handler(self, ws):
@@ -172,12 +201,12 @@ class Presenter:
                     audio = []
                 try:
                     await self.question(ws, pcm=pcm, text=(m.get("text") or "").strip(),
-                                        slide=int(m.get("slide", slide)))
+                                        slide=int(m.get("slide", slide)), qid=int(m.get("qid", 0)))
                 except Exception as e:  # noqa: BLE001  (LM Studio stopped, model unloaded...)
                     print(f"  [error] {type(e).__name__}: {e}")
                     await ws.send(json.dumps({"type": "error", "text": f"Couldn't answer: {type(e).__name__}: {e}"}))
 
-    async def question(self, ws, slide: int, pcm: np.ndarray | None = None, text: str = "") -> None:
+    async def question(self, ws, slide: int, pcm: np.ndarray | None = None, text: str = "", qid: int = 0) -> None:
         if self.busy.locked():
             await ws.send(json.dumps({"type": "status", "text": "Still answering the last question."}))
             return
@@ -204,16 +233,12 @@ class Presenter:
                 print(f"[{slide} resume] {text!r}")
                 return
             if _short_reply(text, _YES):  # a bare "yes": invite the question, then wait for it
-                await ws.send(json.dumps({"type": "answer_audio", "url": "/say/goahead.wav", "text": GO_AHEAD,
-                                          "followup": False}))
-                await ws.send(json.dumps({"type": "answer_end", "spoken": 1, "followup": False}))
+                await self.speak(ws, qid, GO_AHEAD, self.fixed[GO_AHEAD])
+                await ws.send(json.dumps({"type": "answer_end", "qid": qid}))
                 return
             await ws.send(json.dumps({"type": "status", "text": "Thinking ..."}))
             if self.openers and not live_prompt.is_navigation(text):
-                say, wav = self.openers[next(self.next_opener)]
-                aid = f"a{next(self.ids)}"
-                self.answers[aid] = wav
-                await ws.send(json.dumps({"type": "answer_audio", "url": f"/answer/{aid}.wav", "text": say}))
+                await self.speak(ws, qid, *self.openers[next(self.next_opener)])
                 timings["opener_s"] = round(time.perf_counter() - t0, 3)
             # Qwen3-8B runs in a worker thread and hands over the slide decision and each sentence as
             # soon as they exist; this loop speaks the sentences in order while the rest is generated.
@@ -232,20 +257,17 @@ class Presenter:
                     if action == "resume_presentation":
                         await ws.send(json.dumps({"type": "resume"}))
                 else:
-                    t = time.perf_counter()
-                    wav, _ = await asyncio.to_thread(self.tts.wav_bytes, ev[1])
-                    aid = f"a{next(self.ids)}"
-                    self.answers[aid] = wav
+                    ready = time.perf_counter() - t0
+                    first = await self.speak(ws, qid, ev[1])
                     if spoken == 0:
-                        timings["first_speech_s"] = round(time.perf_counter() - t0, 3)
-                        timings["tts_first_s"] = round(time.perf_counter() - t, 3)
+                        timings["first_speech_s"] = round(ready + first, 3)
+                        timings["tts_first_s"] = round(first, 3)
                     spoken += 1
-                    await ws.send(json.dumps({"type": "answer_audio", "url": f"/answer/{aid}.wav", "text": ev[1]}))
             turn = await job  # re-raises if the turn failed
             timings.update(turn.timings)
-            await ws.send(json.dumps({"type": "answer_end", "spoken": spoken}))
-            for old in list(self.answers)[:-40]:  # keep memory bounded
-                self.answers.pop(old, None)
+            if spoken and not turn.resume:  # an answer was given: invite the next question
+                await self.speak(ws, qid, FOLLOWUP, self.fixed[FOLLOWUP])
+            await ws.send(json.dumps({"type": "answer_end", "qid": qid, "spoken": spoken}))
             timings["total_s"] = round(time.perf_counter() - t0, 3)
             await ws.send(json.dumps({"type": "turn", "question": text, "answer": turn.answer, "action": turn.action,
                                       "slide": turn.slide, "from": slide, "note": turn.note, "timings": timings}))

@@ -17,13 +17,16 @@ let current = 1;
 let state = "waiting";        // waiting, presenting, paused, listening, thinking, answering, questions, done
 let interrupted = null;       // {slide, time}: where the narration stopped for a question
 const narration = new Audio();
-const answerAudio = new Audio();
-let answerQueue = [];
-let answerDone = true;        // the server has sent the last sentence of the current answer
-let playingAnswer = false;
 let noAudioTimer = null;
-let askFollowup = false;
-let talkOver = false;        // the last slide's narration has finished     // ask "Any more questions?" once this answer has been spoken
+let talkOver = false;         // the last slide's narration has finished
+// Spoken answers arrive as a stream of small audio pieces (16-bit, 24 kHz) and are played back to back.
+let actx = null;              // AudioContext for the answers
+let playHead = 0;             // when the last queued piece ends, in actx time
+let sources = [];             // pieces queued or playing
+let captionTimers = [];
+let answerDone = true;        // the server has sent all the audio for the current question
+let activeQid = 0;            // the question whose answer is wanted; audio for any other is dropped
+let qidSeq = 0;
 
 // ---------------------------------------------------------------- connection
 function connect() {
@@ -31,7 +34,7 @@ function connect() {
   ws.binaryType = "arraybuffer";
   ws.onopen = () => { setConn(true); send({ type: "hello" }); };
   ws.onclose = () => { setConn(false); setTimeout(connect, 1500); };
-  ws.onmessage = (e) => handle(JSON.parse(e.data));
+  ws.onmessage = (e) => (e.data instanceof ArrayBuffer ? answerPiece(e.data) : handle(JSON.parse(e.data)));
 }
 function send(obj) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(obj)); }
 function setConn(on) {
@@ -81,17 +84,14 @@ function handle(m) {
         resumeTalk();
       }
       break;
-    case "answer_audio":
-      if (state === "presenting") break;   // the talk already moved on
-      setState("answering");
-      answerDone = false;
-      askFollowup = m.followup !== false;
-      answerQueue.push(m);
-      if (!playingAnswer) playNextAnswer();
+    case "say":                          // a new piece of speech starts: show it as the caption when it plays
+      if (m.qid !== activeQid || state === "presenting") break;
+      captionAt(m.text);
       break;
     case "answer_end":
+      if (m.qid !== activeQid) break;
       answerDone = true;
-      if (!playingAnswer && (state === "thinking" || state === "answering")) afterAnswer();
+      checkDrained();
       break;
     case "turn":
       addLog(m);
@@ -171,37 +171,64 @@ function resumeTalk() {
 }
 
 // ---------------------------------------------------------------- answers
-function playNextAnswer() {
-  const m = answerQueue.shift();
-  if (!m) {
-    playingAnswer = false;
-    if (answerDone) afterAnswer();
-    return;            // more sentences are on their way
-  }
-  playingAnswer = true;
-  el.caption.textContent = m.text;
-  el.caption.hidden = false;
-  answerAudio.src = m.url;
-  answerAudio.play().catch(() => playNextAnswer());
+function audioCtx() {
+  if (!actx) actx = new AudioContext({ sampleRate: 24000 });
+  if (actx.state === "suspended") actx.resume();
+  return actx;
 }
-answerAudio.onended = playNextAnswer;
+
+// A new question: from now on only its audio is played.
+function newQuestion() {
+  stopAnswer();
+  audioCtx();                         // created/resumed inside the key press or click, so it may play
+  activeQid = ++qidSeq;
+  answerDone = false;
+  return activeQid;
+}
+
+// One binary message: 4-byte question id, then 16-bit samples. Queued right after the previous piece.
+function answerPiece(buf) {
+  const qid = new DataView(buf).getUint32(0, true);
+  if (qid !== activeQid || state === "presenting") return;   // an old answer, or the talk moved on
+  if (state === "thinking" || state === "questions") setState("answering");
+  const pcm = new Int16Array(buf, 4);
+  if (!pcm.length) return;
+  const ctx = audioCtx();
+  const audio = ctx.createBuffer(1, pcm.length, 24000);
+  const ch = audio.getChannelData(0);
+  for (let i = 0; i < pcm.length; i++) ch[i] = pcm[i] / 32768;
+  const src = ctx.createBufferSource();
+  src.buffer = audio;
+  src.connect(ctx.destination);
+  const at = Math.max(playHead, ctx.currentTime + 0.03);
+  src.start(at);
+  playHead = at + audio.duration;
+  sources.push(src);
+  src.onended = () => { sources = sources.filter((s) => s !== src); checkDrained(); };
+}
+
+function captionAt(text) {
+  const ctx = audioCtx();
+  const wait = Math.max(0, playHead - ctx.currentTime) * 1000;
+  captionTimers.push(setTimeout(() => { el.caption.textContent = text; el.caption.hidden = false; }, wait));
+}
+
+function checkDrained() {
+  if (answerDone && !sources.length && (state === "thinking" || state === "answering")) afterAnswer();
+}
 
 function stopAnswer() {
-  askFollowup = false;
-  answerQueue = [];
-  playingAnswer = false;
-  answerAudio.pause();
-  answerAudio.removeAttribute("src");
+  activeQid = 0;
+  answerDone = true;
+  for (const s of sources) { s.onended = null; try { s.stop(); } catch (e) { /* not started yet */ } }
+  sources = [];
+  playHead = 0;
+  captionTimers.forEach(clearTimeout);
+  captionTimers = [];
   el.caption.hidden = true;
 }
 
 function afterAnswer() {
-  if (askFollowup && deck && deck.followup) {   // the answer was spoken: ask for more, then wait
-    askFollowup = false;
-    answerQueue.push(deck.followup);
-    playNextAnswer();                            // comes back here when it has been said
-    return;
-  }
   el.caption.hidden = true;
   setState("questions");
   el.resume.disabled = false;
@@ -247,6 +274,7 @@ async function pttStart() {
   try { await ensureMic(); } catch (err) { setStatus(`Microphone not available: ${err.message}`); return; }
   if (mic.ctx.state === "suspended") await mic.ctx.resume();
   stopAnswer();
+  audioCtx();                       // unlock answer playback while we have the key press
   if (state === "presenting" || state === "paused") {
     interrupted = { slide: current, time: narration.currentTime || 0 };
     narration.pause();
@@ -268,20 +296,20 @@ function pttEnd() {
     el.ptt.classList.remove("rec");
     el.ptt.textContent = "🎤 Hold to ask";
     setState("thinking");
-    send({ type: "ptt_end", slide: current });
+    send({ type: "ptt_end", slide: current, qid: newQuestion() });
   }, 150);
 }
 
 function askText(text) {
   if (!text.trim() || !deck) return;
-  stopAnswer();
+  const qid = newQuestion();
   if (state === "presenting" || state === "paused") {
     interrupted = { slide: current, time: narration.currentTime || 0 };
     narration.pause();
   }
   el.start.hidden = true;
   setState("thinking");
-  send({ type: "ask_text", text, slide: current });
+  send({ type: "ask_text", text, slide: current, qid });
 }
 
 // ---------------------------------------------------------------- presenter panel

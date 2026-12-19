@@ -8,7 +8,7 @@ Everything runs before the talk, one GPU model at a time:
                chunks are tagged with slide numbers; stored in LanceDB
   4. scripts   Qwen3-8B (GPU, thinking on) writes the spoken script per slide -> scripts/*.txt
   5. export    live/system_prompt.txt, live/tools.json, live/deck.json, review.md
-  6. narrate   Kokoro (CPU) reads each script aloud -> audio/slide_NNN.wav, played during the talk
+  6. narrate   Pocket TTS or Kokoro (CPU) reads each script aloud -> audio/slide_NNN.wav, played during the talk
 
 Quick start:
   python prepare.py all --deck talks/q3.pdf --docs talks/q3_sources/
@@ -218,10 +218,11 @@ def do_export(d: Deck) -> None:
 
 
 def do_narrate(d: Deck, force: bool = False) -> None:
-    """Read every slide's script aloud with Kokoro, ahead of time. Unchanged scripts are skipped."""
-    from presenter.speech import TTS
+    """Read every slide's script aloud, ahead of time. Unchanged scripts in the same voice are skipped."""
+    from presenter import speech
 
-    stage("6/6 narrate the scripts with Kokoro (CPU)")
+    stage(f"6/6 narrate the scripts with {'Pocket TTS' if speech.ENGINE == 'pocket' else 'Kokoro'} (CPU)")
+    voice = speech.voice_id()
     sdir, adir = d.out / "scripts", d.out / "audio"
     adir.mkdir(exist_ok=True)
     meta_path = adir / "narration.json"
@@ -235,13 +236,13 @@ def do_narrate(d: Deck, force: bool = False) -> None:
             print(f"  slide {s['n']:>3}: no script, skipped")
             continue
         wav = adir / f"slide_{s['n']:03d}.wav"
-        h = hashlib.sha256(text.encode()).hexdigest()[:16]
+        h = hashlib.sha256(f"{voice}\n{text}".encode()).hexdigest()[:16]
         key = str(s["n"])
         if not force and wav.exists() and meta.get(key, {}).get("hash") == h:
             total += meta[key]["seconds"]
             continue
         if tts is None:
-            tts = TTS(threads=d.cfg.cpu_threads)
+            tts = speech.make_tts(threads=d.cfg.cpu_threads)
         t = time.perf_counter()
         data, secs = tts.wav_bytes(text)
         wav.write_bytes(data)
@@ -343,7 +344,7 @@ def main() -> int:
     p.add_argument("--overwrite-edits", action="store_true", help="also replace scripts you edited")
     p.add_argument("--no-think", action="store_true", help="thinking off (faster, usually a bit flatter)")
     common(sub.add_parser("export", help="5. files for the live loop + review.md"))
-    p = common(sub.add_parser("narrate", help="6. Kokoro reads each script aloud -> audio/"))
+    p = common(sub.add_parser("narrate", help="6. read each script aloud (Pocket TTS or Kokoro) -> audio/"))
     p.add_argument("--force", action="store_true", help="redo every slide, not only changed scripts")
     common(sub.add_parser("status", help="what has been prepared"))
     p = common(sub.add_parser("query", help="test retrieval (CPU only)"))
@@ -380,7 +381,7 @@ def main() -> int:
                  ("3 read documents + index", lambda: do_index(d, a.docs, client, a.force)),
                  ("4 write scripts (Qwen3-8B)", lambda: do_scripts(d, client, a.redo_scripts, a.overwrite_edits)),
                  ("5 export live files", lambda: do_export(d)),
-                 ("6 record narration (Kokoro)", lambda: do_narrate(d, a.force))]
+                 ("6 record narration", lambda: do_narrate(d, a.force))]
         took = []
         for name, run in steps:
             ts = time.perf_counter()

@@ -5,7 +5,9 @@
 openai>=1.40          # client for LM Studio's OpenAI-compatible server
 faster-whisper>=1.1   # STT (CTranslate2, int8 on CPU)
 silero-vad>=5.1       # voice activity detection
-kokoro>=0.9           # TTS (Kokoro-82M), needs espeak-ng installed
+pocket-tts>=4.0       # TTS with voice cloning (Kyutai, CPU, streams); cloning weights need `hf auth login`
+tokenizers<1          # pocket-tts 4.0 calls get_vocab_size(), gone in tokenizers 1.0
+kokoro>=0.9           # TTS fallback (Kokoro-82M), needs espeak-ng installed
 soundfile
 sounddevice           # mic / speaker, needs portaudio
 numpy
