@@ -24,6 +24,58 @@ From the moment the person stops talking to the presenter's first spoken word, a
 
 This assumes the answer is spoken sentence by sentence while it's generated. With Whisper on the GPU, the slide change and the first spoken sentence are now the largest pieces.
 
+## Reply delay, measured end to end (December 19)
+
+20 spoken questions (Kokoro am_michael voice, 64 s of audio in all), each run through the whole Q&A path with everything loaded at once: Whisper small.en on the GPU, search, Qwen3-8B at 8K context, and both voices. Timed from the end of the question audio. Medians, with the 90th percentile in brackets.
+
+| Stage | Time |
+|---|---|
+| Whisper, whole question | 0.08 s (0.09) |
+| Whisper + search + slide change + first full answer sentence (11–17 words) | 2.34 s (2.75) |
+| Kokoro, first sentence (made whole, not streamed) | 0.86 s (1.29) |
+| Pocket TTS, cloned voice, first sentence to first sound (streamed) | **0.08 s** (0.09) |
+| **First sound with Kokoro** | **3.2 s** |
+| **First sound with Pocket TTS** | **2.4 s** |
+
+- Pocket TTS (Kyutai, 100M parameters, CC-BY-4.0 weights) runs on the CPU on one thread and uses about 1 GB of RAM and no GPU memory. It speaks about 5 times faster than real time, and the 8B's answers were no slower while it ran.
+- Peak memory during the run: GPU 5.8 of 8 GB, system RAM 8.9 of 15 GB.
+- Whisper heard 16 of 20 questions word for word. The other 4 were harmless: "it's" for "it", "their" for "there", "fault line", and "issue's endpoint".
+- The earlier estimate of about 1.45 s assumed speech starts at the first answer token. In practice the presenter waits for the first whole sentence, so that step is the largest part of the delay.
+
+### Opener and shorter first piece (December 19)
+
+The presenter now plays a short opener ("Sure.", "Okay." or "Right.", made at startup) as soon as the question is heard, except for requests like "next slide". The first piece of the answer is also cut sooner: at a comma after 4 words, or before a joining word such as "and" or "with" after 6 words. Same 20 questions, through the real presenter code:
+
+| | Before | After |
+|---|---|---|
+| First sound (the opener) | 2.4 s (Pocket) / 3.2 s (Kokoro) | **0.09 s** |
+| Words in the first answer piece | 11.5 | 7.5 |
+| First answer words, Pocket TTS | 2.4 s | 2.5 s |
+| First answer words, Kokoro | 3.2 s | 3.2 s |
+
+The shorter first piece didn't help, because writing it isn't the slow part. Breakdown of the 2.2 s before the first answer piece is ready (medians): search 0.10 s, slide tool call 1.21 s (the model reads a prompt of about 3,050 tokens and writes about 25), second call to its first word 0.66 s, the first piece itself about 0.25 s. Reading the long prompt, twice, is the bottleneck.
+
+### Reusing what the model already read (December 19)
+
+LM Studio keeps what the model read for the last request (one slot, `--parallel 1`) and skips any part of the next prompt that starts the same way. Reuse already worked between questions: the instructions and tool list (about 2,050 tokens) were read once, and each question only cost its own ~1,000 tokens (about 0.55 s, against 1.45 s for all 3,050 read from scratch). But the answer call asked for `tool_choice: "none"`, which makes LM Studio leave the tool list out of the prompt. Its prompt then no longer matched the slide call's, so the model read about 1,000 tokens again. The answer call now uses `"auto"` (the prompt stays identical); if it calls a tool instead of answering, the empty-answer retry asks again with tools off. In 20 questions that never happened, and every question went to the same slide as before.
+
+| Same 20 spoken questions | Before | After |
+|---|---|---|
+| Answer call, time to first word | 0.66 s | **0.19 s** |
+| First answer piece ready | 2.39 s | **1.67 s** |
+| First answer words, Pocket TTS | 2.46 s | **1.73 s** |
+| First answer words, Kokoro | 3.17 s | 2.45 s |
+
+### Voice cloning models compared (same reference voice, next to Qwen3-8B)
+
+| Model | Licence | GPU memory | First sound | Fits with Qwen3-8B 8K + Whisper on the GPU |
+|---|---|---|---|---|
+| **Pocket TTS** | CC-BY-4.0 | 0 (CPU) | **0.08 s** | **yes** |
+| F5-TTS, 16 steps | CC-BY-NC (weights) | ~2 GB | 1.1 s | only at 4K context |
+| CosyVoice 2, half precision | Apache 2.0 | 2.7 GB peak | 0.8 s | only at 4K with Whisper on the CPU |
+| Chatterbox Turbo | MIT | 3.1 GB | 1.1 s | no |
+| Chatterbox | MIT | 3.5 GB | 2.2 s | no |
+
 ## Qwen3-8B: slide tool calling
 
 `bench/tool_calling.py --repeat 3`: a made-up 10-slide deck with slide 5 showing, 10 audience questions, 4 tools. Full GPU offload, 8K context, thinking off.
@@ -73,6 +125,18 @@ Tried on the 44 requests (3 runs each), then confirmed on 18 new held-out questi
 | Key points + `answer_here` + no tags | 114/132 (86%) | not run |
 
 The gains are small, about one question in each set, so prompt wording isn't where the remaining errors come from. Dropping the slide tags was adopted because it's simpler and adds no prompt tokens; the richer slide list did as well but adds about 550 tokens per question. The extra "stay" tool made things worse: Qwen3-8B used it for questions a slide did answer.
+
+### Rebuilt from the PowerPoint file (December 19)
+
+After the talk was re-prepared from the .pptx instead of a PDF export, the live design scored 110/132 on the 44 requests. Two changes, both kept:
+
+| Change | 44 requests (3 runs) | 18 held-out (3 runs) |
+|---|---|---|
+| Fresh build from the .pptx | 110/132 (83%) | 45/54 (83%) |
+| + each slide's spoken script is also a search record | 114/132 (86%) | 45/54 (83%) |
+| **+ the prompt's slide list shows each slide's key points** | **120/132 (91%)** | **45/54 (83%)** |
+
+Slide questions went from 83% to 97% on the 44 requests. Documentation-only questions dropped from 78% to 67%: with a richer slide list, Qwen3-8B more often moves to the slide whose topic is closest (for example the dashboard slide for "What port does the web dashboard run on?"). The slide list costs about 550 extra prompt tokens; the median time went from 0.61 s to 0.64 s.
 
 ### Search quality, with and without the reranker
 

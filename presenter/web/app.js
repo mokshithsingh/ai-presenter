@@ -22,6 +22,8 @@ let answerQueue = [];
 let answerDone = true;        // the server has sent the last sentence of the current answer
 let playingAnswer = false;
 let noAudioTimer = null;
+let askFollowup = false;
+let talkOver = false;        // the last slide's narration has finished     // ask "Any more questions?" once this answer has been spoken
 
 // ---------------------------------------------------------------- connection
 function connect() {
@@ -70,12 +72,20 @@ function handle(m) {
       if (m.action === "stay" || m.action === "go_to_slide") setStatus(m.note ? `Staying on this slide: ${m.note}` : "Answering…");
       break;
     case "resume":
-      resumeTalk();
+      if (talkOver && !interrupted) {   // "no more questions" after the last slide: the talk is over
+        stopAnswer();
+        el.caption.hidden = true;
+        setState("done");
+        setStatus("End of the talk. Thank you!");
+      } else {
+        resumeTalk();
+      }
       break;
     case "answer_audio":
       if (state === "presenting") break;   // the talk already moved on
       setState("answering");
       answerDone = false;
+      askFollowup = m.followup !== false;
       answerQueue.push(m);
       if (!playingAnswer) playNextAnswer();
       break;
@@ -109,6 +119,7 @@ function show(n) {
 
 function playNarration(n, from = 0) {
   clearTimeout(noAudioTimer);
+  talkOver = false;
   show(n);
   const s = slideInfo(current);
   setState("presenting");
@@ -125,7 +136,7 @@ function playNarration(n, from = 0) {
 function narrationEnded() {
   if (state !== "presenting") return;
   if (current < deck.slides.length) playNarration(current + 1);
-  else { setState("done"); setStatus("End of the talk. Questions are still welcome."); }
+  else { talkOver = true; setState("done"); setStatus("End of the talk. Questions are still welcome."); }
 }
 narration.onended = narrationEnded;
 narration.ontimeupdate = () => {
@@ -148,6 +159,7 @@ function step(d) {
 
 function resumeTalk() {
   stopAnswer();
+  setStatus("");
   el.resume.disabled = true;
   if (interrupted) {
     const { slide, time } = interrupted;
@@ -175,6 +187,7 @@ function playNextAnswer() {
 answerAudio.onended = playNextAnswer;
 
 function stopAnswer() {
+  askFollowup = false;
   answerQueue = [];
   playingAnswer = false;
   answerAudio.pause();
@@ -183,10 +196,16 @@ function stopAnswer() {
 }
 
 function afterAnswer() {
+  if (askFollowup && deck && deck.followup) {   // the answer was spoken: ask for more, then wait
+    askFollowup = false;
+    answerQueue.push(deck.followup);
+    playNextAnswer();                            // comes back here when it has been said
+    return;
+  }
   el.caption.hidden = true;
   setState("questions");
   el.resume.disabled = false;
-  setStatus("Ask another question, or press R / say “carry on” to continue.");
+  setStatus("Any more questions? Hold Space to ask, or say “no” / press R to continue.");
 }
 
 // ---------------------------------------------------------------- push to talk

@@ -144,7 +144,8 @@ def main() -> int:
                     use_tools = None
                 for rep in range(a.repeat):
                     res = lm.chat(model, [system, {"role": "user", "content": turn}], max_tokens=300,
-                                  temperature=0.2, tools=use_tools)
+                                  temperature=0.2, tools=use_tools,
+                                  tool_choice="required" if mode == "live" else "auto")  # as presenter/qa.py
                     pick = slide_from_call(res.tool_calls, q["current"], len(slides))
                     if (mode == "live" and res.tool_calls and res.tool_calls[0][0] == "go_to_slide"
                             and pick != q["current"] and slide_sims[i].get(pick, 0.0) < cfg.move_min_sim):

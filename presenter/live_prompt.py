@@ -41,7 +41,12 @@ def tools(n_slides: int) -> list[dict]:
 
 
 def system_prompt(slides: list[dict], deck_title: str, presenter_name: str) -> str:
-    slide_list = "\n".join(f"{s['n']}. {s.get('one_line') or s.get('title') or '(untitled)'}" for s in slides)
+    def entry(s: dict) -> str:
+        line = f"{s['n']}. {s.get('title') or '(untitled)'}: {s.get('one_line') or ''}".rstrip(": ")
+        points = [p.strip().rstrip(".") for p in (s.get("key_points") or [])[:4] if p.strip()]
+        return line + (f"\n   Covers: {'; '.join(points)}." if points else "")
+
+    slide_list = "\n".join(entry(s) for s in slides)
     return (
         "/no_think\n"
         f"You are {presenter_name}, presenting the slide deck \"{deck_title}\" live to an audience and "
@@ -59,7 +64,15 @@ def system_prompt(slides: list[dict], deck_title: str, presenter_name: str) -> s
         "- Answer from the slide content and the CONTEXT passages only. If they don't contain the answer, "
         "say briefly that you don't have that detail here, and offer what you do know.\n"
         "- Never invent numbers, names or dates.\n"
-        "- Your answer is spoken aloud: 2-4 short sentences, plain words, no markdown, no lists, no URLs.\n\n"
+        "- Your answer is spoken aloud: 2-4 short sentences, plain words, no markdown, no lists, no URLs, "
+        "no emoji. Speak to the audience directly; never describe the question or yourself.\n"
+        "- Off-topic requests (jokes, other products): say in one sentence that it isn't covered in this talk, "
+        "then offer something from the talk.\n\n"
+        "Example answers (style only, not facts about this talk):\n"
+        "Q: How long does a refund take? A: Refunds go back to the original card within five working days. "
+        "Larger ones are checked by hand first, which can add a day.\n"
+        "Q: What are the three steps? A: First you sign up, then you connect your bank, and finally you set "
+        "a monthly budget. The app does the rest automatically.\n\n"
         f"SLIDES:\n{slide_list}\n"
     )
 
@@ -103,4 +116,4 @@ def user_turn(question: str, current_slide: int, hits: list[dict]) -> str:
         ctx.append(f"[{i}] ({where}) {h['text']}")
     return (f"[Currently showing slide {current_slide}]\n"
             f"CONTEXT:\n" + ("\n\n".join(ctx) or "(none)") +
-            f"\n\nAudience question: {question}")
+            f"\n\nAudience question: {question}\n/no_think")  # repeated here: smaller Qwen3s drop the system one

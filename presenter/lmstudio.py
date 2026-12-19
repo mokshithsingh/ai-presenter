@@ -150,12 +150,12 @@ class LMStudio:
     # ---- chat ---------------------------------------------------------------
     def chat(self, model: str, messages: list[dict], *, max_tokens: int = 1024,
              temperature: float = 0.2, json_schema: dict | None = None,
-             tools: list | None = None, extra: dict | None = None) -> ChatResult:
+             tools: list | None = None, extra: dict | None = None, tool_choice: str = "auto") -> ChatResult:
         kw = dict(model=model, messages=messages, max_tokens=max_tokens, temperature=temperature)
         if extra:  # other sampling settings, e.g. frequency_penalty
             kw.update(extra)
         if tools:
-            kw.update(tools=tools, tool_choice="auto")
+            kw.update(tools=tools, tool_choice=tool_choice)
         if json_schema:
             kw["response_format"] = {"type": "json_schema",
                                      "json_schema": {"name": "result", "strict": True, "schema": json_schema}}
@@ -184,11 +184,14 @@ class LMStudio:
                           getattr(u, "completion_tokens", None), calls, r.choices[0].finish_reason)
 
     def chat_stream(self, model: str, messages: list[dict], *, max_tokens: int = 300,
-                    temperature: float = 0.3, tools: list | None = None):
-        """Yield the answer text as it is generated (no tool calls expected)."""
+                    temperature: float = 0.3, tools: list | None = None, tool_choice: str = "none"):
+        """Yield the answer text as it is generated (tool calls, if any, are dropped).
+
+        tool_choice "none" makes LM Studio leave the tool list out of the prompt, so the prompt no longer
+        starts like the tool call's and the model reads it all again. "auto" keeps it identical."""
         kw = dict(model=model, messages=messages, max_tokens=max_tokens, temperature=temperature, stream=True)
         if tools:  # the conversation already used tools; the server needs them to read it
-            kw.update(tools=tools, tool_choice="none")
+            kw.update(tools=tools, tool_choice=tool_choice)
         for chunk in self.client.chat.completions.create(**kw):
             if chunk.choices and chunk.choices[0].delta and chunk.choices[0].delta.content:
                 yield chunk.choices[0].delta.content

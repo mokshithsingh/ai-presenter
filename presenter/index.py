@@ -89,6 +89,39 @@ def slide_visual_text(s: dict) -> str:
     return f"Slide {s['n']} ({s.get('title') or ''}) visuals and figures:\n" + "\n".join(parts)
 
 
+def script_record(s: dict) -> dict:
+    return {"kind": "slide_script", "slide": s["n"], "slides": [s["n"]], "source": "slides", "page": s["n"],
+            "section": s.get("title", ""),
+            "text": f"Slide {s['n']} ({s.get('title') or ''}), presenter's script:\n{s['script']}"}
+
+
+def refresh_script_records(out: Path, slides: list[dict], cfg) -> int:
+    """Put the current speaker scripts into the index (they are written after the index is built,
+    and may be edited by hand). Only the script records are replaced. Returns how many changed."""
+    import lancedb
+    import pyarrow as pa
+
+    tbl = lancedb.connect(str(out / "index")).open_table(TABLE)
+    rows = tbl.to_arrow().to_pylist()
+    old = {r["slide"]: r["text"] for r in rows if r["kind"] == "slide_script"}
+    new = [script_record(s) for s in slides if s.get("script")]
+    if {r["slide"]: r["text"] for r in new} == old:
+        return 0
+    emb = Embedder(cfg.embed_model, cfg.query_task, cfg.cpu_threads)
+    vecs = emb.docs([r["text"] for r in new]) if new else []
+    next_id = max((r["id"] for r in rows), default=-1) + 1
+    for i, r in enumerate(new):
+        r.update(id=next_id + i, slide_score=1.0, vector=vecs[i].tolist())
+    tbl.delete("kind = 'slide_script'")
+    if new:
+        tbl.add(pa.Table.from_pylist(new, schema=tbl.schema))
+    with open(out / "chunks.jsonl", "w") as f:
+        for r in sorted(tbl.to_arrow().to_pylist(), key=lambda r: r["id"]):
+            f.write(json.dumps({k: v for k, v in r.items() if k != "vector"}, ensure_ascii=False) + "\n")
+    changed = sum(old.get(r["slide"]) != r["text"] for r in new) + len(set(old) - {r["slide"] for r in new})
+    return changed
+
+
 def tag_slides(sims: np.ndarray, cfg) -> tuple[list[int], float, int]:
     """sims: similarity of one chunk to every slide (index 0 = slide 1)."""
     order = np.argsort(-sims)
@@ -110,6 +143,8 @@ def build_index(out: Path, slides: list[dict], doc_chunks: list[dict], cfg) -> d
     for s in slides:
         records.append({"kind": "slide", "slide": s["n"], "slides": [s["n"]], "source": "slides",
                         "page": s["n"], "section": s.get("title", ""), "text": slide_record_text(s)})
+        if s.get("script"):  # what the presenter says on this slide: closer to how people ask
+            records.append(script_record(s))
         vt = slide_visual_text(s)
         if vt:
             records.append({"kind": "slide_visual", "slide": s["n"], "slides": [s["n"]], "source": "slides",

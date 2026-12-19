@@ -150,7 +150,7 @@ def do_scripts(d: Deck, lm, redo: str | None, overwrite_edits: bool) -> None:
     from presenter.scripts import write_scripts
 
     d.need("descriptions"); d.need("index")
-    t = stage(f"4/5 write speaker scripts with Qwen3-8B (GPU, thinking {'on' if d.cfg.script_thinking else 'off'})")
+    t = stage(f"4/6 write speaker scripts with Qwen3-8B (GPU, thinking {'on' if d.cfg.script_thinking else 'off'})")
     redo_set = None
     if redo:
         redo_set = set() if redo == "all" else {int(x) for x in redo.replace(" ", "").split(",") if x}
@@ -168,6 +168,11 @@ def do_export(d: Deck) -> None:
         p = sdir / f"slide_{s['n']:03d}.txt"
         if p.exists():
             s["script"] = p.read_text().strip()
+    if (d.out / "index").exists():  # scripts are searchable too: keep them in step with the files
+        from presenter.index import refresh_script_records
+        changed = refresh_script_records(d.out, d.slides, d.cfg)
+        if changed:
+            print(f"  search index: {changed} slide script(s) updated")
     live = d.out / "live"
     live.mkdir(exist_ok=True)
     (live / "system_prompt.txt").write_text(live_prompt.system_prompt(d.slides, d.title, d.cfg.presenter_name))
@@ -320,7 +325,7 @@ def main() -> int:
         if docs:
             p.add_argument("--docs", type=Path, nargs="*",
                            help="source documents or folders: PDF, Word, PowerPoint, Excel, CSV, JSON, HTML, "
-                                "EPUB, Markdown, text, images and more (see README_PREP.md)")
+                                "EPUB, Markdown, text, images and more (see README.md)")
         return p
 
     p = common(sub.add_parser("all", help="run every stage"), deck=True, docs=True)

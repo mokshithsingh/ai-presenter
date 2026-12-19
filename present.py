@@ -36,12 +36,28 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
 from presenter.config import Config  # noqa: E402
+from presenter import live_prompt  # noqa: E402
 
 WEB = HERE / "presenter" / "web"
 STATIC = {"/": ("index.html", "text/html; charset=utf-8"),
           "/app.js": ("app.js", "text/javascript; charset=utf-8"),
           "/style.css": ("style.css", "text/css; charset=utf-8")}
 MAX_QUESTION_S = 30  # push-to-talk longer than this is cut
+OPENERS = ["Sure.", "Okay.", "Right."]  # spoken straight away while the answer is worked out
+FOLLOWUP = "Any more questions?"         # asked after every answer
+GO_AHEAD = "Go ahead."                   # the reply to a bare "yes"
+# Short replies to "Any more questions?" that end the questions without asking the model.
+_DONE = re.compile(r"(?:no|nope|nah|not really|none|nothing|no more( questions)?|no questions|no thanks?( you)?|"
+                   r"that'?s (all|it|fine|good)|(we'?re|i'?m|all) (good|fine|done|set)|all good|"
+                   r"(you can |please |let'?s |go ahead and )?(continue|carry on|go on|move on|keep going|resume)"
+                   r"( (with )?the (talk|presentation))?|thanks?( you)?|thank you( very much| so much)?|okay|ok)", re.I)
+_YES = re.compile(r"(?:yes|yeah|yep|yup|sure|i do|i have one|one more)", re.I)
+
+
+def _short_reply(text: str, pattern: re.Pattern) -> bool:
+    """True if the whole reply is made of these phrases, e.g. "No, thanks. You can continue." """
+    parts = [p.strip() for p in re.split(r"[,.!?;]+|\band\b", text.lower()) if p.strip()]
+    return bool(parts) and len(text.split()) <= 10 and all(pattern.fullmatch(p) for p in parts)
 WHISPER_VRAM_MIB = 700   # small.en int8_float16 uses ~400 MiB; keep some room
 RAM_NEEDED_MIB = 3500    # embeddings + Kokoro + Whisper + the server, on top of LM Studio
 
@@ -80,6 +96,11 @@ class Presenter:
         self.stt = STT(device=stt_device, cpu_threads=cfg.cpu_threads)
         self.tts = TTS(threads=4)
         self.tts.synth("Ready.")
+        # Short openers, spoken the moment a question is heard, while Qwen3-8B works out the answer.
+        # Made once here, so playing one costs nothing. Neutral on purpose: they must fit any question.
+        self.openers = [(t, self.tts.wav_bytes(t)[0]) for t in OPENERS]
+        self.next_opener = itertools.cycle(range(len(self.openers)))
+        self.fixed = {"followup": self.tts.wav_bytes(FOLLOWUP)[0], "goahead": self.tts.wav_bytes(GO_AHEAD)[0]}
         ram, free = ram_available_mib(), gpu_free_mib()
         print(f"Ready in {time.perf_counter() - t:.0f}s (Whisper on {self.stt.device}). "
               f"Free now: {free if free is not None else '?'} MiB VRAM, {ram if ram is not None else '?'} MiB RAM.")
@@ -110,6 +131,8 @@ class Presenter:
             body, ctype = (p.read_bytes() if p.exists() else None), "audio/wav"
         elif m := re.fullmatch(r"/answer/(\w+)\.wav", path):
             body, ctype = self.answers.get(m.group(1)), "audio/wav"
+        elif m := re.fullmatch(r"/say/(followup|goahead)\.wav", path):
+            body, ctype = self.fixed[m.group(1)], "audio/wav"
         if body is None:
             return connection.respond(404, "Not found\n")
         headers = Headers([("Content-Type", ctype), ("Content-Length", str(len(body))),
@@ -124,7 +147,8 @@ class Presenter:
             slides.append({"n": s["n"], "title": s.get("title") or "", "image": f"/slides/{s['n']}.png",
                            "audio": f"/narration/{s['n']}.wav" if has_audio else None,
                            "seconds": self.narration.get(key, {}).get("seconds")})
-        return {"type": "deck", "title": self.deck.get("title"), "slides": slides, "stt": self.stt.device}
+        return {"type": "deck", "title": self.deck.get("title"), "slides": slides, "stt": self.stt.device,
+                "followup": {"url": "/say/followup.wav", "text": FOLLOWUP}}
 
     # ---- websocket: one browser tab drives the talk ----
     async def handler(self, ws):
@@ -172,7 +196,25 @@ class Presenter:
                 if not text:
                     await ws.send(json.dumps({"type": "status", "text": "Couldn't make out a question."}))
                     return
+            if _short_reply(text, _DONE):  # "No, you can continue": back to the talk, no need to ask the model
+                await ws.send(json.dumps({"type": "resume"}))
+                await ws.send(json.dumps({"type": "turn", "question": text, "answer": "", "slide": slide, "from": slide,
+                                          "action": "resume_presentation", "note": "short reply",
+                                          "timings": {**timings, "total_s": round(time.perf_counter() - t0, 3)}}))
+                print(f"[{slide} resume] {text!r}")
+                return
+            if _short_reply(text, _YES):  # a bare "yes": invite the question, then wait for it
+                await ws.send(json.dumps({"type": "answer_audio", "url": "/say/goahead.wav", "text": GO_AHEAD,
+                                          "followup": False}))
+                await ws.send(json.dumps({"type": "answer_end", "spoken": 1, "followup": False}))
+                return
             await ws.send(json.dumps({"type": "status", "text": "Thinking ..."}))
+            if self.openers and not live_prompt.is_navigation(text):
+                say, wav = self.openers[next(self.next_opener)]
+                aid = f"a{next(self.ids)}"
+                self.answers[aid] = wav
+                await ws.send(json.dumps({"type": "answer_audio", "url": f"/answer/{aid}.wav", "text": say}))
+                timings["opener_s"] = round(time.perf_counter() - t0, 3)
             # Qwen3-8B runs in a worker thread and hands over the slide decision and each sentence as
             # soon as they exist; this loop speaks the sentences in order while the rest is generated.
             loop = asyncio.get_running_loop()

@@ -51,11 +51,27 @@ class QA:
         t = time.perf_counter()
         if on_sentence is None:
             r = self.lm.chat(self.model, msgs, max_tokens=300, temperature=temperature, tools=tools)
+            if not clean(r.text):
+                r = self.lm.chat(self.model, msgs + [{"role": "user", "content": "Answer the audience's question "
+                                 "now, in 2-4 short spoken sentences. /no_think"}], max_tokens=300,
+                                 temperature=temperature, tools=tools)
             return clean(r.text), time.perf_counter() - t
         splitter = SentenceStream(on_sentence)
-        for piece in self.lm.chat_stream(self.model, msgs, max_tokens=300, temperature=temperature, tools=tools):
+        # "auto": the prompt stays word for word the same as the slide tool call's, so LM Studio reuses what
+        # it already read (one slot keeps only the last prompt). If it calls a tool again, the text comes
+        # back empty and the retry below asks once more with tools off.
+        for piece in self.lm.chat_stream(self.model, msgs, max_tokens=300, temperature=temperature, tools=tools,
+                                         tool_choice="auto"):
             splitter.feed(piece)
-        return splitter.close(), time.perf_counter() - t
+        text = splitter.close()
+        if not text:  # nothing to say (e.g. the model spent its tokens thinking): ask once more, plainly
+            retry = msgs + [{"role": "user", "content": "Answer the audience's question now, in 2-4 short "
+                                                        "spoken sentences. /no_think"}]
+            for piece in self.lm.chat_stream(self.model, retry, max_tokens=300, temperature=temperature,
+                                             tools=tools):
+                splitter.feed(piece)
+            text = splitter.close()
+        return text, time.perf_counter() - t
 
     def ask(self, question: str, current: int, on_slide=None, on_sentence=None) -> Turn:
         """One turn. on_slide(n, action, note) is called as soon as the slide is decided, and
@@ -76,7 +92,10 @@ class QA:
             return Turn(question, current, current, "stay", text, note=note, timings=timings, sources=sources)
 
         msgs = [self.sys_msg, {"role": "user", "content": live_prompt.user_turn(question, current, hits)}]
-        first = self.lm.chat(self.model, msgs, max_tokens=300, temperature=0.2, tools=self.tools)
+        # "required": every normal turn calls a slide tool (go_to_slide may name the current slide).
+        # Smaller models otherwise answer straight away and never move.
+        first = self.lm.chat(self.model, msgs, max_tokens=300, temperature=0.2, tools=self.tools,
+                             tool_choice="required")
         timings["tool_s"] = round(first.seconds, 3)
         if not first.tool_calls:  # answered without a tool: stay
             if on_slide:
@@ -120,18 +139,35 @@ class QA:
         return Turn(question, current, n, name, text, note=note, timings=timings, sources=sources)
 
 
+_EMOJI = re.compile("[\U0001F000-\U0001FAFF\u2600-\u27BF\uFE0F\u200D]")
+_LIST_ITEM = re.compile(r"(?:^|(?<=[\s:]))[1-9][.)]\s+(?=\S)", re.M)
+
+
 def clean(text: str) -> str:
-    """Spoken text: no markdown, no stray tool syntax."""
-    text = re.sub(r"<tool_call>.*?(</tool_call>|$)", " ", text or "", flags=re.S)
+    """Spoken text: no markdown, list markers, emoji or stray tool syntax."""
+    text = re.sub(r"<think>.*?(</think>|$)", " ", text or "", flags=re.S)
+    text = re.sub(r"<tool_call>.*?(</tool_call>|$)", " ", text, flags=re.S)
+    text = _EMOJI.sub("", text)
+    text = re.sub(r"\n\s*(?:\d{1,2}[.)]|[-\u2022])\s+", ". ", text)  # one list item per line -> sentences
+    if re.search(r"(?:^|\s)1[.)]\s+\S.*?\s2[.)]\s+\S", text, flags=re.S):  # an inline numbered list
+        text = _LIST_ITEM.sub("", text)
+    text = re.sub(r"^\s*A:\s*", "", text)  # copied from the prompt's example answers
+    text = re.sub(r"^\s*[1-9][.)]\s+(?=\S)", "", text)  # a streamed sentence that is one list item
+    text = re.sub(r":\s*1[.)]\s+(?=\S)", ": ", text)  # "the steps are: 1. First..." 
     text = re.sub(r"[*_#`>]+", "", text)
-    return re.sub(r"\s+", " ", text).strip()
+    text = re.sub(r"\s+", " ", text)
+    text = re.sub(r"(?<=[.!?:])\s*\.\s", " ", text)  # "steps:. First" -> "steps: First"
+    return text.strip()
 
 
 class SentenceStream:
     """Collects streamed text and hands over each finished sentence."""
 
-    _END = re.compile(r"(?<=[.!?])\s+(?=[A-Z0-9\"'(])")
-    _CLAUSE = re.compile(r"[,;:]\s+")
+    _END = re.compile(r"(?<![\s:][1-9]\.)(?<!^[1-9]\.)(?<=[.!?])\s+(?=[A-Z0-9\"'(])")  # not after a "1." list marker
+    _CLAUSE = re.compile(r"[,;:]\s+|\s[\u2013\u2014-]\s")
+    # Natural places to pause before a joining word, for a first piece with no comma.
+    _JOIN = re.compile(r"\s(?=(?:and|but|so|because|which|when|while|where|by|with|without|before|after|"
+                       r"so that|instead of|since|unless)\s)", re.I)
 
     def __init__(self, emit):
         self.emit, self.buf, self.out = emit, "", []
@@ -146,11 +182,14 @@ class SentenceStream:
             self._send(sentence)
         self.buf = parts[-1]
         if not self.out:  # speech starts sooner if the first piece is a short clause
-            for m in self._CLAUSE.finditer(self.buf):
-                if len(self.buf[:m.start()].split()) >= 5:
-                    self._send(self.buf[:m.end()])
-                    self.buf = self.buf[m.end():]
-                    break
+            cut = next((m.end() for m in self._CLAUSE.finditer(self.buf)
+                        if len(self.buf[:m.start()].split()) >= 4), None)
+            if cut is None:  # no comma yet: pause before a joining word ("... and ...") after 6+ words
+                cut = next((m.end() for m in self._JOIN.finditer(self.buf)
+                            if len(self.buf[:m.start()].split()) >= 6), None)
+            if cut is not None:
+                self._send(self.buf[:cut])
+                self.buf = self.buf[cut:]
 
     def _send(self, sentence: str) -> None:
         s = clean(sentence)
