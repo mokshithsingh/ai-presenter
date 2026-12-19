@@ -219,7 +219,11 @@ def do_export(d: Deck) -> None:
 
 def do_narrate(d: Deck, force: bool = False) -> None:
     """Read every slide's script aloud, ahead of time. Unchanged scripts in the same voice are skipped."""
+    import numpy as np
+    import soundfile as sf
+
     from presenter import speech
+    from presenter.qa import sentences as qa_sentences
 
     stage(f"6/6 narrate the scripts with {'Pocket TTS' if speech.ENGINE == 'pocket' else 'Kokoro'} (CPU)")
     voice = speech.voice_id()
@@ -244,9 +248,17 @@ def do_narrate(d: Deck, force: bool = False) -> None:
         if tts is None:
             tts = speech.make_tts(threads=d.cfg.cpu_threads)
         t = time.perf_counter()
-        data, secs = tts.wav_bytes(text)
-        wav.write_bytes(data)
-        meta[key] = {"hash": h, "seconds": round(secs, 2)}
+        # Sentence by sentence, so the page can show each one as a caption while it is spoken.
+        parts, captions, at = [], [], 0.0
+        for sentence in qa_sentences(text):
+            audio = tts.synth(sentence)
+            captions.append([round(at, 2), sentence])
+            parts.append(audio)
+            at += len(audio) / speech.TTS_RATE
+        sf.write(wav, np.concatenate(parts) if parts else np.zeros(0, dtype=np.float32), speech.TTS_RATE,
+                 subtype="PCM_16")
+        secs = at
+        meta[key] = {"hash": h, "seconds": round(secs, 2), "captions": captions}
         meta_path.write_text(json.dumps(meta, indent=1))
         total += secs
         print(f"  slide {s['n']:>3}: {secs:5.1f}s of audio in {time.perf_counter() - t:.1f}s")

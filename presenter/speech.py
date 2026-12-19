@@ -32,6 +32,9 @@ ENGINE = "pocket"
 # A clean 5-20 s recording of the voice to clone (WAV), or a built-in Pocket TTS voice name.
 # Only clone a voice with its owner's permission.
 VOICE_SAMPLE = str(Path(__file__).resolve().parent.parent / "voices" / "presenter.wav")
+# Pocket TTS sampling temperature. Its default, 0.3, is safe but flat; 0.6 gives more natural rises and
+# falls on questions and emphasis (picked by ear, December 2026). Above ~0.9 emphasis gets odd.
+POCKET_TEMPERATURE = 0.6
 
 
 def voice_id() -> str:
@@ -40,7 +43,8 @@ def voice_id() -> str:
         import hashlib
 
         p = Path(VOICE_SAMPLE)
-        return "pocket:" + (hashlib.sha256(p.read_bytes()).hexdigest()[:12] if p.exists() else VOICE_SAMPLE)
+        sample = hashlib.sha256(p.read_bytes()).hexdigest()[:12] if p.exists() else VOICE_SAMPLE
+        return f"pocket:{sample}@{POCKET_TEMPERATURE}"
     return f"kokoro:{TTS.VOICE}@{TTS.SPEED}"
 
 
@@ -73,7 +77,7 @@ class PocketTTS(_Speaker):
         from pocket_tts import TTSModel  # importing it sets torch to 1 thread for the whole process
 
         torch.set_num_threads(threads)   # put it back: the search model shares the setting
-        self.model = TTSModel.load_model()
+        self.model = TTSModel.load_model(temp=POCKET_TEMPERATURE)
         if self.model.sample_rate != TTS_RATE:
             raise RuntimeError(f"Pocket TTS speaks at {self.model.sample_rate} Hz, expected {TTS_RATE}")
         if os.sep in voice and not os.path.exists(voice):

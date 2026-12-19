@@ -148,7 +148,8 @@ class Presenter:
             has_audio = (self.out / "audio" / f"slide_{s['n']:03d}.wav").exists()
             slides.append({"n": s["n"], "title": s.get("title") or "", "image": f"/slides/{s['n']}.png",
                            "audio": f"/narration/{s['n']}.wav" if has_audio else None,
-                           "seconds": self.narration.get(key, {}).get("seconds")})
+                           "seconds": self.narration.get(key, {}).get("seconds"),
+                           "captions": self.narration.get(key, {}).get("captions") or []})
         return {"type": "deck", "title": self.deck.get("title"), "slides": slides, "stt": self.stt.device,
                 "voice": self.voice_name}
 

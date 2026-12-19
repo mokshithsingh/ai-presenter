@@ -55,7 +55,7 @@ class QA:
                 r = self.lm.chat(self.model, msgs + [{"role": "user", "content": "Answer the audience's question "
                                  "now, in 2-4 short spoken sentences. /no_think"}], max_tokens=300,
                                  temperature=temperature, tools=tools)
-            return clean(r.text), time.perf_counter() - t
+            return trim_not_covered(clean(r.text)), time.perf_counter() - t
         splitter = SentenceStream(on_sentence)
         # "auto": the prompt stays word for word the same as the slide tool call's, so LM Studio reuses what
         # it already read (one slot keeps only the last prompt). If it calls a tool again, the text comes
@@ -63,6 +63,8 @@ class QA:
         for piece in self.lm.chat_stream(self.model, msgs, max_tokens=300, temperature=temperature, tools=tools,
                                          tool_choice="auto"):
             splitter.feed(piece)
+            if splitter.finished():
+                break  # closing the stream stops the generation in LM Studio too
         text = splitter.close()
         if not text:  # nothing to say (e.g. the model spent its tokens thinking): ask once more, plainly
             retry = msgs + [{"role": "user", "content": "Answer the audience's question now, in 2-4 short "
@@ -100,7 +102,7 @@ class QA:
         if not first.tool_calls:  # answered without a tool: stay
             if on_slide:
                 on_slide(current, "stay", "no tool call")
-            text = clean(first.text)
+            text = trim_not_covered(clean(first.text))
             if on_sentence:
                 for s in sentences(text):
                     on_sentence(s)
@@ -115,6 +117,10 @@ class QA:
         except (TypeError, ValueError):
             n = current
         note = ""
+        if name == "resume_presentation" and not live_prompt.is_navigation(question):
+            # With a tool call required, the model sometimes "resumes" on a question it can't answer.
+            # Real requests to carry on are caught above (present.py) or by is_navigation: answer instead.
+            name, n, note = "stay", current, "resume_presentation on a question: answered instead"
         target_sim = tr["slide_sims"].get(n, 0.0)
         if name == "go_to_slide" and n != current and target_sim < self.cfg.move_min_sim:
             note = f"slide {n} doesn't match the question ({target_sim:.2f} < {self.cfg.move_min_sim})"
@@ -143,6 +149,19 @@ _EMOJI = re.compile("[\U0001F000-\U0001FAFF\u2600-\u27BF\uFE0F\u200D]")
 _LIST_ITEM = re.compile(r"(?:^|(?<=[\s:]))[1-9][.)]\s+(?=\S)", re.M)
 
 
+_NOT_COVERED = re.compile(r"\b(isn['’]?t|is not|not) covered in this talk\b", re.I)
+
+
+def trim_not_covered(text: str) -> str:
+    """Cut an answer after its "isn't covered in this talk" sentence: the model sometimes runs on
+    with general facts about the talk after it (even without a space: "guess.FAULTLINE is ...")."""
+    m = _NOT_COVERED.search(text)
+    if not m:
+        return text
+    end = re.search(r"[.!?]", text[m.end():])
+    return text[: m.end() + end.end()] if end else text
+
+
 def clean(text: str) -> str:
     """Spoken text: no markdown, list markers, emoji or stray tool syntax."""
     text = re.sub(r"<think>.*?(</think>|$)", " ", text or "", flags=re.S)
@@ -164,10 +183,6 @@ class SentenceStream:
     """Collects streamed text and hands over each finished sentence."""
 
     _END = re.compile(r"(?<![\s:][1-9]\.)(?<!^[1-9]\.)(?<=[.!?])\s+(?=[A-Z0-9\"'(])")  # not after a "1." list marker
-    _CLAUSE = re.compile(r"[,;:]\s+|\s[\u2013\u2014-]\s")
-    # Natural places to pause before a joining word, for a first piece with no comma.
-    _JOIN = re.compile(r"\s(?=(?:and|but|so|because|which|when|while|where|by|with|without|before|after|"
-                       r"so that|instead of|since|unless)\s)", re.I)
 
     def __init__(self, emit):
         self.emit, self.buf, self.out = emit, "", []
@@ -181,21 +196,22 @@ class SentenceStream:
         for sentence in parts[:-1]:
             self._send(sentence)
         self.buf = parts[-1]
-        if not self.out:  # speech starts sooner if the first piece is a short clause
-            cut = next((m.end() for m in self._CLAUSE.finditer(self.buf)
-                        if len(self.buf[:m.start()].split()) >= 4), None)
-            if cut is None:  # no comma yet: pause before a joining word ("... and ...") after 6+ words
-                cut = next((m.end() for m in self._JOIN.finditer(self.buf)
-                            if len(self.buf[:m.start()].split()) >= 6), None)
-            if cut is not None:
-                self._send(self.buf[:cut])
-                self.buf = self.buf[cut:]
+        # Whole sentences only. Cutting the first one at a comma started speech ~0.4 s sooner, but each
+        # half got its own falling tone; the opener ("Sure.") already covers the wait (Dec 2026).
 
     def _send(self, sentence: str) -> None:
-        s = clean(sentence)
-        if s:
+        s = trim_not_covered(clean(sentence))
+        if s and not self.finished():
+            if s in self.out:  # the model started repeating itself: stop here
+                self.done = True
+                return
             self.out.append(s)
             self.emit(s)
+            if _NOT_COVERED.search(s):  # "That isn't covered in this talk...": that is the whole answer
+                self.done = True
+
+    def finished(self) -> bool:
+        return getattr(self, "done", False)
 
     def close(self) -> str:
         self._send(re.sub(r"<think>.*", "", self.buf, flags=re.S))

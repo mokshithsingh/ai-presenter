@@ -135,13 +135,26 @@ function playNarration(n, from = 0) {
 
 function narrationEnded() {
   if (state !== "presenting") return;
+  el.caption.hidden = true;
   if (current < deck.slides.length) playNarration(current + 1);
   else { talkOver = true; setState("done"); setStatus("End of the talk. Questions are still welcome."); }
 }
 narration.onended = narrationEnded;
 narration.ontimeupdate = () => {
   if (narration.duration) el.fill.style.width = `${(100 * narration.currentTime) / narration.duration}%`;
+  narrationCaption();
 };
+
+// The sentence being narrated right now (timings saved by prepare.py narrate), as the caption.
+function narrationCaption() {
+  if (state !== "presenting" && state !== "paused") return;
+  const caps = (slideInfo(current) || {}).captions || [];
+  let text = "";
+  for (const [t, s] of caps) { if (t <= narration.currentTime + 0.05) text = s; else break; }
+  if (!text) { el.caption.hidden = true; return; }
+  if (el.caption.textContent !== text) el.caption.textContent = text;
+  el.caption.hidden = false;
+}
 
 function togglePlay() {
   if (state === "presenting") { narration.pause(); clearTimeout(noAudioTimer); setState("paused"); }
