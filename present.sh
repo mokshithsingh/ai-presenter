@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Present a prepared talk: start LM Studio, run the live presenter (it loads Qwen3-8B, Whisper and
-# Kokoro and opens http://localhost:8765). Press Ctrl+C to finish: the models are unloaded and
+# Present a prepared talk: start LM Studio, run the live presenter (it loads Qwen3.5-9B, Whisper and
+# the voice, and opens http://localhost:8765). Press Ctrl+C to finish: the models are unloaded and
 # LM Studio is stopped, so the GPU is free again.
 #
 #   ./present.sh --out prepared/<talk_name>

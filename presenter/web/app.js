@@ -347,6 +347,7 @@ function addLog(m) {
   if (t.stt_s !== undefined) parts.push(`speech→text ${fmt(t.stt_s)}`);
   if (t.search_s !== undefined) parts.push(`search ${fmt(t.search_s)}`);
   if (t.tool_s !== undefined) parts.push(`slide ${fmt(t.tool_s)}`);
+  else if (t.step1_s !== undefined) parts.push(`slide + opening ${fmt(t.step1_s)}`);
   if (t.answer_s !== undefined) parts.push(`answer ${fmt(t.answer_s)}`);
   if (t.first_speech_s !== undefined) parts.push(`<b>first word ${fmt(t.first_speech_s)}</b>`);
   li.innerHTML = `<div class="q">${esc(m.question)}</div>${move}<div class="a">${esc(m.answer || "")}</div>` +

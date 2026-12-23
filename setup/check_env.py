@@ -167,8 +167,8 @@ def check_lmstudio(base_url: str) -> None:
             data = json.load(r)
         ids = [m["id"] for m in data.get("data", [])]
         report(OK, f"LM Studio server reachable at {base_url} ({len(ids)} models listed)")
-        q = [i for i in ids if "qwen3-8b" in i.lower() and "vl" not in i.lower()]
-        report(OK if q else WARN, f"Qwen3-8B model id: {q[0] if q else 'not found in /v1/models'}")
+        q = [i for i in ids if "qwen3.5-9b" in i.lower() and "vl" not in i.lower()]
+        report(OK if q else WARN, f"Qwen3.5-9B model id: {q[0] if q else 'not found in /v1/models'}")
     except Exception as e:  # noqa: BLE001
         report(WARN, f"LM Studio server not reachable at {base_url}: {e}  (start it: `lms server start`)")
         return

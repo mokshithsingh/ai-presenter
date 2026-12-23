@@ -4,13 +4,24 @@
 [lmstudio]
 base_url = "http://localhost:1234/v1"
 manage_models = "auto"        # "auto": load/unload with `lms` (one model at a time). "off": you load them.
-# Exact keys from `lms ls` if auto-detection picks the wrong one:
+# Exact key from `lms ls` if auto-detection picks the wrong one:
 # vl_model_key = "qwen/qwen3-vl-8b"
-# llm_model_key = "qwen/qwen3-8b"
-llm_identifier = "qwen3-8b"   # same name bench/tool_calling.py uses
 vl_context = 8192
 script_context = 16384        # offline only, for thinking room
 live_context = 8192
+
+# The main model: writes the scripts and answers live. These are also the built-in defaults.
+llm_model_key = "qwen3.5-9b"
+llm_identifier = "qwen3.5-9b"
+reasoning_effort = "none"        # Qwen 3.5 thinks before every answer unless told not to here
+answer_style = "human"           # "human": relaxed and spoken. "plain": the earlier style
+live_flow = "fast"               # "fast": opens with its own sentence, prompt kept in the cache. "tools": the earlier flow
+# To go back to Qwen3-8B exactly as it was, use these five lines instead (and script_thinking = true below):
+# llm_model_key = "qwen/qwen3-8b"
+# llm_identifier = "qwen3-8b"
+# reasoning_effort = ""
+# answer_style = "plain"
+# live_flow = "tools"
 
 [slides]
 render_width = 1920           # PNG width for display
@@ -35,6 +46,6 @@ presenter_name = "Alex"
 audience = "the leadership team"
 words_per_slide = 110         # ~45 s per slide at 150 words/min
 words_title_slide = 60
-script_thinking = true
+script_thinking = false       # Qwen 3.5 can think past its token limit and return no script; it writes well without
 script_temperature = 0.6
 style_notes = "Confident and friendly. Avoid jargon."

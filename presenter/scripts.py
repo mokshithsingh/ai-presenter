@@ -1,4 +1,4 @@
-"""Stage 4: Qwen3-8B writes the spoken script for each slide (thinking allowed: offline).
+"""Stage 4: the language model writes the spoken script for each slide.
 
 Scripts are saved as scripts/slide_001.txt etc. for you to review and edit by hand.
 Edited files are never overwritten unless you pass --overwrite-edits.
@@ -131,9 +131,11 @@ def write_scripts(out: Path, slides: list[dict], deck_title: str, cfg, lm: LMStu
                 f"SOURCE PASSAGES (use only if relevant to this slide):\n{ptxt}\n\n"
                 + (f"END OF THE PREVIOUS SLIDE'S SCRIPT:\n...{prev_tail}\n\n" if prev_tail else "") +
                 f"Write the script for slide {n}: about {target} words.")
-        sys_txt = SYSTEM if cfg.script_thinking else "/no_think\n" + SYSTEM
+        api_off = not cfg.script_thinking and cfg.reasoning_effort  # Qwen 3.5; Qwen3 reads "/no_think" instead
+        sys_txt = SYSTEM if cfg.script_thinking or api_off else "/no_think\n" + SYSTEM
         r = lm.chat(model, [{"role": "system", "content": sys_txt}, {"role": "user", "content": user}],
-                    max_tokens=6000 if cfg.script_thinking else 1200, temperature=cfg.script_temperature)
+                    max_tokens=6000 if cfg.script_thinking else 1200, temperature=cfg.script_temperature,
+                    extra={"reasoning_effort": cfg.reasoning_effort} if api_off else None)
         text = _clean(r.text)
         if not text:
             print(f"  [warn] slide {n}: empty script (finish_reason={r.finish_reason}); try again with --redo {n}")

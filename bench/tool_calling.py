@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Test Qwen3-8B slide-tool calling through LM Studio's OpenAI-compatible server.
+"""Test Qwen3.5-9B slide-tool calling through LM Studio's OpenAI-compatible server.
 
 What it checks, for each test question:
   * the model calls the right tool (go_to_slide / next_slide / previous_slide / resume_presentation)
@@ -10,8 +10,8 @@ It times every request (time to first token, time to the complete tool call, tot
 and does one full round trip (tool call -> tool result -> spoken answer).
 
 Usage:
-  python bench/tool_calling.py                     # auto-detect the Qwen3-8B model id
-  python bench/tool_calling.py --model qwen/qwen3-8b --repeat 3
+  python bench/tool_calling.py                     # auto-detect the Qwen3.5-9B model id
+  python bench/tool_calling.py --model qwen3.5-9b --repeat 3
   python bench/tool_calling.py --json results.json # also save raw results
 
 Exit code 0 if pass rate >= --min-pass (default 0.9).
@@ -105,9 +105,9 @@ def pick_model(client: OpenAI, wanted: str | None) -> str:
         if wanted not in ids:
             print(f"[warn] {wanted!r} not in /v1/models list {ids}; trying anyway")
         return wanted
-    cands = [i for i in ids if "qwen3-8b" in i.lower() and "vl" not in i.lower() and "embed" not in i.lower()]
+    cands = [i for i in ids if "qwen3.5-9b" in i.lower() and "vl" not in i.lower() and "embed" not in i.lower()]
     if not cands:
-        sys.exit(f"Could not find a Qwen3-8B model in {ids}. Pass --model <id>.")
+        sys.exit(f"Could not find a Qwen3.5-9B model in {ids}. Pass --model <id>.")
     return cands[0]
 
 
@@ -127,6 +127,8 @@ def run_case(client: OpenAI, model: str, messages: list[dict], temperature: floa
         model=model, messages=messages, tools=TOOLS, tool_choice="auto",
         temperature=temperature, max_tokens=300, stream=True,
         stream_options={"include_usage": True},
+        # Qwen 3.5 ignores "/no_think"; its thinking is turned off through the API.
+        extra_body={"reasoning_effort": "none"} if "qwen3.5" in model.lower() else None,
     )
     for chunk in stream:
         if getattr(chunk, "usage", None):
@@ -214,7 +216,7 @@ def main() -> int:
     try:
         model = pick_model(client, a.model)
     except Exception as e:  # noqa: BLE001
-        sys.exit(f"Cannot reach LM Studio at {a.base_url}: {e}\nStart it with `lms server start` and load Qwen3-8B.")
+        sys.exit(f"Cannot reach LM Studio at {a.base_url}: {e}\nStart it with `lms server start` and load Qwen3.5-9B.")
     print(f"Model: {model}   server: {a.base_url}   VRAM before: {vram_used()}")
     sys_msg = {"role": "system", "content": system_prompt()}
 

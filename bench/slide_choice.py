@@ -1,11 +1,11 @@
 """Measure how well the presenter picks the slide for an audience question.
 
 Compares three ways of choosing the slide on a prepared deck:
-  llm     Qwen3-8B picks with its go_to_slide tool, using the live prompt (the current design)
+  llm     the model picks with its go_to_slide tool, using the live prompt (the current design)
   search  the top search hit's slide tag, no LLM
-  hybrid  search suggests a slide in the user turn, Qwen3-8B confirms or overrides it
+  hybrid  search suggests a slide in the user turn, the model confirms or overrides it
   stay    like llm, plus a rule to stay on the current slide when no slide covers the question
-  live    the live design: Qwen3-8B with the live prompt, but when no slide record is a close
+  live    the live design: the model with the live prompt, but when no slide record is a close
           search match (cfg.stay_below_sim) it answers without tools and stays on the slide, and
           it only moves to a slide whose own records match the question (cfg.move_min_sim)
   nomatch like stay, and when no slide record is a close search match (best similarity below
@@ -123,6 +123,11 @@ def main() -> int:
         model = lm.ensure("llm", cfg.live_context)
         sys_msg = {"role": "system", "content": (a.out / "live" / "system_prompt.txt").read_text()}
         tools = json.loads((a.out / "live" / "tools.json").read_text())
+        extra, tail = None, ""
+        if cfg.reasoning_effort:  # as presenter/qa.py: thinking off through the API, not "/no_think"
+            from presenter.qa import TOOL_ONLY
+            extra, tail = {"reasoning_effort": cfg.reasoning_effort}, TOOL_ONLY
+            sys_msg["content"] = sys_msg["content"].removeprefix("/no_think\n")
         lm.chat(model, [sys_msg, {"role": "user", "content": "warm up"}], max_tokens=1, tools=tools)
         stay_sys = {"role": "system", "content": with_stay_rule(sys_msg["content"])}
         assert stay_sys["content"] != sys_msg["content"], "live prompt changed: update STAY_RULE's anchor"
@@ -142,9 +147,11 @@ def main() -> int:
                 if mode == "live" and stays[i] and not live_prompt.is_navigation(q["q"]):
                     turn = live_prompt.user_turn_stay(q["q"], q["current"], hits)
                     use_tools = None
+                if extra:
+                    turn = turn.replace("\n/no_think", "") + (tail if use_tools else "")
                 for rep in range(a.repeat):
                     res = lm.chat(model, [system, {"role": "user", "content": turn}], max_tokens=300,
-                                  temperature=0.2, tools=use_tools,
+                                  temperature=0.2, tools=use_tools, extra=extra,
                                   tool_choice="required" if mode == "live" else "auto")  # as presenter/qa.py
                     pick = slide_from_call(res.tool_calls, q["current"], len(slides))
                     if (mode == "live" and res.tool_calls and res.tool_calls[0][0] == "go_to_slide"

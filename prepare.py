@@ -6,7 +6,7 @@ Everything runs before the talk, one GPU model at a time:
   2. describe  Qwen3-VL-8B (GPU) reads each slide image -> title, summary, key points, visuals, figures
   3. index     source documents -> chunks; Qwen3-Embedding-0.6B (CPU) embeds slides + chunks;
                chunks are tagged with slide numbers; stored in LanceDB
-  4. scripts   Qwen3-8B (GPU, thinking on) writes the spoken script per slide -> scripts/*.txt
+  4. scripts   Qwen3.5-9B (GPU) writes the spoken script per slide -> scripts/*.txt
   5. export    live/system_prompt.txt, live/tools.json, live/deck.json, review.md
   6. narrate   Pocket TTS or Kokoro (CPU) reads each script aloud -> audio/slide_NNN.wav, played during the talk
 
@@ -150,7 +150,7 @@ def do_scripts(d: Deck, lm, redo: str | None, overwrite_edits: bool) -> None:
     from presenter.scripts import write_scripts
 
     d.need("descriptions"); d.need("index")
-    t = stage(f"4/6 write speaker scripts with Qwen3-8B (GPU, thinking {'on' if d.cfg.script_thinking else 'off'})")
+    t = stage(f"4/6 write speaker scripts with {d.cfg.llm_identifier} (GPU, thinking {'on' if d.cfg.script_thinking else 'off'})")
     redo_set = None
     if redo:
         redo_set = set() if redo == "all" else {int(x) for x in redo.replace(" ", "").split(",") if x}
@@ -351,7 +351,7 @@ def main() -> int:
     p.add_argument("--force", action="store_true", help="redo slides that are already described")
     p = common(sub.add_parser("index", help="3. chunk documents + LanceDB index"), docs=True)
     p.add_argument("--force", action="store_true", help="rebuild even if nothing changed")
-    p = common(sub.add_parser("scripts", help="4. Qwen3-8B speaker scripts"))
+    p = common(sub.add_parser("scripts", help="4. speaker scripts"))
     p.add_argument("--redo", metavar="all|3,5", help="regenerate these scripts (hand-edited ones are kept)")
     p.add_argument("--overwrite-edits", action="store_true", help="also replace scripts you edited")
     p.add_argument("--no-think", action="store_true", help="thinking off (faster, usually a bit flatter)")
@@ -362,7 +362,7 @@ def main() -> int:
     p = common(sub.add_parser("query", help="test retrieval (CPU only)"))
     p.add_argument("question"); p.add_argument("--k", type=int, default=15); p.add_argument("--top", type=int, default=5)
     p.add_argument("--no-rerank", action="store_true")
-    p = common(sub.add_parser("ask", help="dry run of one live Q&A turn with Qwen3-8B (no audio)"))
+    p = common(sub.add_parser("ask", help="dry run of one live Q&A turn (no audio)"))
     p.add_argument("question"); p.add_argument("--slide", type=int, default=1, help="slide currently showing")
     p.add_argument("--top", type=int, default=4); p.add_argument("--no-rerank", action="store_true")
     a = ap.parse_args()
@@ -391,7 +391,7 @@ def main() -> int:
         steps = [("1 render slides", lambda: do_render(d, a.deck, a.force)),
                  ("2 describe slides (Qwen3-VL)", lambda: do_describe(d, client, a.force)),
                  ("3 read documents + index", lambda: do_index(d, a.docs, client, a.force)),
-                 ("4 write scripts (Qwen3-8B)", lambda: do_scripts(d, client, a.redo_scripts, a.overwrite_edits)),
+                 ("4 write scripts", lambda: do_scripts(d, client, a.redo_scripts, a.overwrite_edits)),
                  ("5 export live files", lambda: do_export(d)),
                  ("6 record narration", lambda: do_narrate(d, a.force))]
         took = []
@@ -409,9 +409,10 @@ def main() -> int:
               f"`python prepare.py export --out {out}` and `python prepare.py narrate --out {out}`.\n"
               f"Then present: `python present.py --out {out}`.")
         if client.manage:
-            print(f"Before the talk, reload Qwen3-8B with the live settings: "
-                  f"lms unload --all && lms load <qwen3-8b key> --gpu max --context-length {cfg.live_context} "
-                  f"--identifier {cfg.llm_identifier}   (`ask` does this for you)")
+            print(f"Before the talk, load the model that answers live: "
+                  f"lms unload --all && lms load {cfg.llm_model_key or '<model key>'} --gpu max "
+                  f"--context-length {cfg.live_context} --identifier {cfg.llm_identifier}"
+                  "   (`ask` and `present.py` do this for you)")
     elif a.cmd == "render":
         do_render(d, a.deck, a.force)
     elif a.cmd == "describe":

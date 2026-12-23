@@ -8,12 +8,13 @@ What it does today:
 
 - Reads a deck (PDF, PPTX or slide images) and describes every slide with **Qwen3-VL-8B**: title, summary, key points, charts and figures.
 - Reads the talk's source documents (Word, PDF, Excel, HTML, Markdown, scans, images and more) and builds a **LanceDB** search index with **Qwen3-Embedding-0.6B**, tagging each passage with the slides it belongs to.
-- Writes a spoken script for every slide with **Qwen3-8B**, for you to review and edit.
-- Builds the live Q&A system prompt and slide tools (`go_to_slide`, `next_slide`, `previous_slide`, `resume_presentation`).
+- Writes a spoken script for every slide with **Qwen3.5-9B**, for you to review and edit.
+- Answers live questions with the same model, in a relaxed spoken style. The model opens each answer with its own sentence, written for that question, while it looks up the answer.
+- Picks the slide that fits each question, or stays put when only the documents answer it.
 - Records the narration ahead of time with **Pocket TTS**, in a voice cloned from a short recording (or with **Kokoro**'s built-in voices).
-- Presents in your browser (`present.py`): slides, narration, push-to-talk questions transcribed by **Whisper** on the GPU, answers streamed to the page as they are spoken, while the rest is still being written. A short "Sure." plays at once, and after each answer it asks "Any more questions?".
+- Presents in your browser (`present.py`): slides, narration, push-to-talk questions transcribed by **Whisper** on the GPU, answers streamed to the page as they are spoken, while the rest is still being written. Narration and answers are captioned, and after each answer it asks "Any more questions?".
 - Answers test questions without audio (`prepare.py ask`): it picks the slide, stays put when only the documents answer, and replies in short spoken sentences.
-- Benchmarks the live pieces: slide choice, Qwen3-8B tool calling, Whisper speech-to-text and text-to-speech.
+- Benchmarks the live pieces: slide choice, the language model's tool calling, Whisper speech-to-text and text-to-speech.
 
 How it's built: see [docs/PROJECT.md](docs/PROJECT.md). Measured speeds: see [docs/benchmarks.md](docs/benchmarks.md).
 
@@ -41,7 +42,7 @@ setup/
   setup_env.sh          creates .venv with CPU-only PyTorch and every package, then runs check_env.py
   check_env.py          checks packages, CPU-only torch, audio, P-cores, VRAM and the LM Studio server
 bench/
-  tool_calling.py       does Qwen3-8B call the right slide tool, and how fast
+  tool_calling.py       does the language model call the right slide tool, and how fast
   whisper_speed.py      Whisper models on the GPU or CPU, plus Kokoro speed
   slide_choice.py       how often the right slide is chosen, on questions you write for your deck
 docs/
@@ -97,17 +98,18 @@ To use one of Pocket's built-in voices instead, set `VOICE_SAMPLE` in `presenter
 1. Install LM Studio, open it once, then run `~/.lmstudio/bin/lms bootstrap` and open a new terminal so `lms` is on your PATH.
 2. Download the models:
    ```bash
-   lms get qwen/qwen3-8b@q4_k_m --gguf
-   lms get qwen/qwen3-vl-8b --gguf
+   lms get https://huggingface.co/lmstudio-community/Qwen3.5-9B-GGUF@Q4_K_M   # scripts and live answers, 5.6 GB
+   lms get qwen/qwen3-vl-8b --gguf                                            # reads slide images
+   lms get qwen/qwen3-8b@q4_k_m --gguf                                        # optional: the earlier main model
    lms ls
    ```
 3. In the app's **Developer** tab, turn **off** "Just-in-Time model loading", so a request can't load a second model mid-talk.
-4. In Qwen3-8B's settings, turn **Flash Attention on** and set the **K and V cache to Q8_0**. `lms load` uses these saved defaults, and they halve the cache's VRAM.
+4. In each model's settings, turn **Flash Attention on** and set the **K and V cache to Q8_0**. `lms load` uses these saved defaults, and they halve the cache's VRAM.
 5. Start the server: `lms server start` (port 1234).
 
 `prepare.py` loads and unloads the models itself with `lms`, one at a time. If it picks the wrong file, put the exact keys from `lms ls` in `prep.toml` as `vl_model_key` and `llm_model_key`. To load models yourself, add `--no-manage-models`.
 
-For the live presenter, Qwen3-8B runs with thinking off: the system prompt starts with `/no_think`.
+The main model is **Qwen3.5-9B Q4_K_M** with thinking off, for scripts and live answers. To go back to Qwen3-8B, use the commented lines in `prep.example.toml`: they also bring back the plain answer style and the fixed "Sure." opener.
 
 ## 3. Prepare a talk
 
@@ -123,7 +125,7 @@ talks/q3/
 taskset -c 0-11 python prepare.py all --deck talks/q3/q3_review.pdf --docs talks/q3/sources
 ```
 
-Use the `taskset` line `check_env.py` printed for your CPU. Output goes to `prepared/q3_review/` (change it with `--out`). A 20-slide deck takes roughly 15–30 minutes, mostly for scripts with thinking on. Add `--no-think` to the `scripts` command for faster, plainer scripts.
+Use the `taskset` line `check_env.py` printed for your CPU. Output goes to `prepared/q3_review/` (change it with `--out`). Reading the slides takes the longest, about 10 seconds each; a script takes about 4 seconds.
 
 You can stop it at any point and rerun the same command. Unchanged slides aren't redone, the index is rebuilt only when slides, documents or settings change, and existing scripts are kept.
 
@@ -157,7 +159,7 @@ python prepare.py query --out prepared/q3_review --no-rerank "What was the churn
 python prepare.py ask --out prepared/q3_review --slide 5 "What was the churn rate?"     # one full live Q&A turn
 ```
 
-`ask` loads Qwen3-8B with the live settings, retrieves passages, calls the slide tool and answers, printing the timings. Other commands: `status`, and `render`, `describe`, `index`, `scripts`, `export` to run one stage. Add `-h` to any command for its options.
+`ask` loads the language model with the live settings, retrieves passages, picks the slide and answers, printing the timings. Other commands: `status`, and `render`, `describe`, `index`, `scripts`, `export` to run one stage. Add `-h` to any command for its options.
 
 ### What's in the output folder
 
@@ -182,7 +184,7 @@ prepared/q3_review/
 python present.py --out prepared/q3_review
 ```
 
-It loads Qwen3-8B in LM Studio, Whisper, the voice and the search index (about 15 s), then opens http://localhost:8765. Click **Start the talk**; the narration plays slide by slide.
+It loads Qwen3.5-9B in LM Studio, Whisper, the voice and the search index (about 15 s), then opens http://localhost:8765. Click **Start the talk**; the narration plays slide by slide.
 
 | Key | What it does |
 |---|---|
@@ -201,19 +203,20 @@ Plug the laptop in and set the performance power profile first (`powerprofilesct
 
 ```bash
 python bench/tool_calling.py --repeat 3 --json results/tools.json         # slide-tool accuracy and speed
-python bench/whisper_speed.py --device cuda --json results/whisper.json        # Whisper on the GPU, next to Qwen3-8B
+python bench/whisper_speed.py --device cuda --json results/whisper.json        # Whisper on the GPU, next to the language model
 taskset -c 0-11 python bench/whisper_speed.py --json results/whisper_cpu.json    # the same on the CPU
 python bench/whisper_speed.py --device cuda --record 8                   # with your own voice
 python bench/slide_choice.py --out prepared/q3_review --questions my_questions.json   # slide choice
 ```
 
-`bench/tool_calling.py` asks Qwen3-8B 10 audience questions about a made-up 10-slide deck and checks each tool call. `bench/whisper_speed.py` times each Whisper model on 2 s and 3 s chunks and measures the word error rate. `bench/slide_choice.py` takes questions with the slide that should answer each one (the format is in the script's help) and reports how often each method gets it right. Results from the test laptop are in [docs/benchmarks.md](docs/benchmarks.md).
+`bench/tool_calling.py` asks the language model 10 audience questions about a made-up 10-slide deck and checks each tool call. `bench/whisper_speed.py` times each Whisper model on 2 s and 3 s chunks and measures the word error rate. `bench/slide_choice.py` takes questions with the slide that should answer each one (the format is in the script's help) and reports how often each method gets it right. Results from the test laptop are in [docs/benchmarks.md](docs/benchmarks.md).
 
 ## Tuning
 
 - **Document chunks with no slide tag** (`status` shows how many): lower `tag_min_sim` in `prep.toml`, for example to 0.35, then rerun `index`.
 - **Reranker too slow:** it adds seconds per question on a laptop CPU. Use `--no-rerank`, or `reranker_model = "BAAI/bge-reranker-base"`.
 - **Questions answered only by the documents still change the slide** (or a vague question about the talk doesn't): `stay_below_sim` (0.40) is how close a question must be to some slide for the presenter to change slide. `move_min_sim` (0.35) is how close the question must be to the slide the model picks before it actually moves there. `prepare.py ask` prints both similarities for each question.
+- **How answers sound:** `answer_style = "human"` (default) or `"plain"`. `live_flow = "tools"` brings back the earlier question flow with fixed openers.
 - **Scripts too long or short:** `words_per_slide` (150 words is about a minute).
 - **Fine slide text misread:** raise `vl_max_side` to 1600.
 
@@ -225,6 +228,6 @@ python bench/slide_choice.py --out prepared/q3_review --questions my_questions.j
 - **Pocket TTS: "We could not download the weights for the model with voice cloning":** accept the terms on its Hugging Face page and run `hf auth login` (see "The presenter's voice").
 - **Kokoro import error about spaCy `en_core_web_sm`:** `python -m spacy download en_core_web_sm`.
 - **`Could not find a downloaded Qwen3-VL-8B`:** put the exact key from `lms ls` in `prep.toml` as `vl_model_key`.
-- **`Qwen3-8B is not loaded`** with `--no-manage-models`: run the `lms load` line it prints.
+- **`qwen3.5-9b is not loaded`** with `--no-manage-models`: run the `lms load` line it prints.
 - **PPTX conversion fails:** install `libreoffice-impress`, or export the deck to PDF. Speaker notes are read only from `.pptx`.
-- **Empty script for a slide** (thinking used up the token budget): `python prepare.py scripts --out ... --redo <n>`, or add `--no-think`.
+- **Empty script for a slide:** with `script_thinking = true`, thinking can use up the token budget, and Qwen3.5-9B often does. Leave it `false`, or rerun with `python prepare.py scripts --out ... --redo <n> --no-think`.

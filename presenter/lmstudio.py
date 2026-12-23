@@ -17,7 +17,7 @@ THINK_RE = re.compile(r"<think>.*?</think>", re.S)
 ROLES = {
     # role: (must contain all, must contain none)
     "vl": (("qwen3", "vl", "8b"), ("embed", "thinking")),
-    "llm": (("qwen3", "8b"), ("vl", "embed", "omni", "coder")),
+    "llm": (("qwen3.5", "9b"), ("vl", "embed", "omni", "coder")),
 }
 
 
@@ -94,14 +94,14 @@ class LMStudio:
     # ---- model selection ----------------------------------------------------
     def ensure(self, role: str, context: int) -> str:
         """Make sure the model for `role` ('vl' or 'llm') is the only one loaded. Returns its id."""
-        key_cfg = self.cfg.vl_model_key if role == "vl" else self.cfg.llm_model_key
-        ident = self.cfg.vl_identifier if role == "vl" else self.cfg.llm_identifier
-        label = "Qwen3-VL-8B" if role == "vl" else "Qwen3-8B"
+        key_cfg = getattr(self.cfg, f"{role}_model_key")
+        ident = getattr(self.cfg, f"{role}_identifier")
+        label = "Qwen3-VL-8B" if role == "vl" else key_cfg or "Qwen3.5-9B"
         loaded = self.loaded()
 
         def is_ours(m):
             return m["identifier"] == ident or (key_cfg and key_cfg in (m["key"], m["identifier"])) \
-                or _matches(m["identifier"], role) or _matches(m["key"], role)
+                or (not key_cfg and (_matches(m["identifier"], role) or _matches(m["key"], role)))
 
         if not self.manage:
             ours = [m for m in loaded if is_ours(m)]
@@ -117,7 +117,8 @@ class LMStudio:
             return ours[0]["identifier"]
 
         # Managed: unload everything else, load ours if needed.
-        if len(loaded) == 1 and loaded[0]["identifier"] == ident and loaded[0].get("context") in (None, context):
+        if len(loaded) == 1 and loaded[0]["identifier"] == ident and loaded[0].get("context") in (None, context) \
+                and (not key_cfg or key_cfg in (loaded[0]["key"], loaded[0]["identifier"])):
             print(f"  {label} already loaded as '{ident}'")
             return ident
         key = key_cfg or self._find_key(role)
@@ -137,7 +138,7 @@ class LMStudio:
         cands = [k for k in keys if _matches(k, role)]
         if not cands:
             name = "vl_model_key" if role == "vl" else "llm_model_key"
-            sys.exit(f"Could not find a downloaded {'Qwen3-VL-8B' if role == 'vl' else 'Qwen3-8B'} "
+            sys.exit(f"Could not find a downloaded {'Qwen3-VL-8B' if role == 'vl' else 'Qwen3.5-9B'} "
                      f"model in `lms ls`: {keys}\nSet {name} in prep.toml to its exact key.")
         # Prefer Q4_K_M when several quantizations are listed.
         cands.sort(key=lambda k: (("q4_k_m" not in k.lower()), len(k)))
@@ -183,18 +184,38 @@ class LMStudio:
         return ChatResult(strip_think(raw), reasoning, dt, getattr(u, "prompt_tokens", None),
                           getattr(u, "completion_tokens", None), calls, r.choices[0].finish_reason)
 
+    def complete_stream(self, model: str, prompt: str, *, max_tokens: int = 200, temperature: float = 0.3,
+                        stop: list | None = None):
+        """Continue a raw prompt, piece by piece. Unlike chat, the caller controls every character, so a
+        prompt that only grows is never read twice."""
+        for chunk in self.client.completions.create(model=model, prompt=prompt, max_tokens=max_tokens,
+                                                    temperature=temperature, stop=stop or ["<|im_end|>"], stream=True):
+            if chunk.choices and chunk.choices[0].text:
+                yield chunk.choices[0].text
+
     def chat_stream(self, model: str, messages: list[dict], *, max_tokens: int = 300,
-                    temperature: float = 0.3, tools: list | None = None, tool_choice: str = "none"):
+                    temperature: float = 0.3, tools: list | None = None, tool_choice: str = "none",
+                    extra: dict | None = None):
         """Yield the answer text as it is generated (tool calls, if any, are dropped).
 
         tool_choice "none" makes LM Studio leave the tool list out of the prompt, so the prompt no longer
         starts like the tool call's and the model reads it all again. "auto" keeps it identical."""
-        kw = dict(model=model, messages=messages, max_tokens=max_tokens, temperature=temperature, stream=True)
+        kw = dict(model=model, messages=messages, max_tokens=max_tokens, temperature=temperature, stream=True,
+                  **(extra or {}))
         if tools:  # the conversation already used tools; the server needs them to read it
             kw.update(tools=tools, tool_choice=tool_choice)
         for chunk in self.client.chat.completions.create(**kw):
             if chunk.choices and chunk.choices[0].delta and chunk.choices[0].delta.content:
                 yield chunk.choices[0].delta.content
+
+
+def chatml(role: str, text: str) -> str:
+    """One finished message in the format Qwen3 and Qwen 3.5 are trained on."""
+    return f"<|im_start|>{role}\n{text}<|im_end|>\n"
+
+
+# Start of an answer with thinking already closed, so the model speaks straight away.
+CHATML_ANSWER = "<|im_start|>assistant\n<think>\n\n</think>\n\n"
 
 
 def parse_json(text: str) -> dict:

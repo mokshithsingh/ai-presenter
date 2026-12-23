@@ -4,11 +4,68 @@ Measured in December 2026 on one laptop, plugged in, with the `performance` powe
 
 - **CPU:** Intel i7-13620H (6 performance cores, 4 efficiency cores). Speech, embeddings and search are pinned to the performance cores with `taskset`.
 - **GPU:** RTX 4060 Laptop, 8 GB, held at 80 W by the laptop's firmware.
-- **Software:** LM Studio with Qwen3-8B Q4_K_M and Qwen3-VL-8B, Python 3.12, CPU-only PyTorch, faster-whisper 1.2.1, Kokoro 0.9.4, Qwen3-Embedding-0.6B.
+- **Software:** LM Studio with Qwen3.5-9B Q4_K_M (current main model), Qwen3-8B Q4_K_M (until December 23) and Qwen3-VL-8B, Python 3.12, CPU-only PyTorch, faster-whisper 1.2.1, Kokoro 0.9.4, Pocket TTS, Qwen3-Embedding-0.6B.
 
 Running on battery made the language model 35–45% slower and Whisper about 10% slower, so plug in before a talk.
 
-## Reply delay, end to end (estimate)
+## Current setup: Qwen3.5-9B with its own opening sentence (December 23)
+
+24 spoken questions, each asked twice, through the real `present.py` question code with everything loaded. Timed from the end of the question. Medians, with the 90th percentile in brackets.
+
+| | Qwen3-8B, plain (old default) | Qwen3.5-9B, human style, old flow | **Qwen3.5-9B, human style, fast flow (current)** |
+|---|---|---|---|
+| First sound | 0.08 s (0.09), a fixed "Sure." | 0.08 s (0.09), a fixed "Sure." | 0.65 s (0.72), its own sentence |
+| Slide decided | 1.36 s (1.85) | 1.45 s (1.65) | 1.29 s (1.41) |
+| **Real answer starts** | 2.12 s (2.73) | 2.21 s (2.58) | **1.54 s (1.75)** |
+| Silence between opening and answer | 0.31 s (0.85) | 0.66 s (1.04) | **0 s (0)** |
+| Words per answer | 32 | 27.5 | 23.5 |
+| Peak GPU memory, of 8,188 MiB | 5,824 | 5,830 | 5,862 |
+
+- In 2 of the 48 questions the opening was rejected by the check in code, and the answer came first after 1.5 to 1.8 s.
+- 2 of the 48 openings pointed the wrong way, for example "where we are heading next" for a feature that exists.
+- The fixed part of the prompt is loaded at startup, so the first question is as quick as the rest: its opening came after 0.69 and 0.72 s in two fresh starts, against 1.1 and 1.3 s before that was added. The answer took 1.5 s in one start and 2.8 s in the other.
+
+### Slide choice
+
+| | 44 requests (3 runs) | 18 held-out (3 runs) |
+|---|---|---|
+| Qwen3-8B | 123/132 | 45/54 |
+| Qwen3.5-9B, old flow | 120/132 | 47/54 |
+| **Qwen3.5-9B, fast flow** | **126/132** (deck 87/93, documentation-only 27/27, navigation 12/12) | **42/54** (deck 30/36, documentation-only 6/12, navigation 6/6) |
+
+In total 168, 167 and 168 of 186: the three are level.
+
+### Model and answer style, before the fast flow
+
+The same 24 questions, twice each. Wrong or made-up claims were counted by one reader who knew which model wrote each answer, so treat them as a rough guide.
+
+| | 8B plain | 8B human | 9B plain | 9B human |
+|---|---|---|---|---|
+| Real answer starts, median (p90) | 2.11 s (2.60) | 2.02 s (2.42) | 2.14 s (2.51) | 2.23 s (2.53) |
+| Words per answer | 32 | 22 | 39.5 | 27 |
+| Wrong or made-up claims in 48 answers | 10 | 6 | 2 | 5 |
+| Peak GPU memory | 5,824 MiB | 5,824 MiB | 5,862 MiB | 5,860 MiB |
+
+### Prompt cache
+
+In the old flow the cache was only partly used: about 2,200 of 3,400 tokens were reused between questions, but the 9B read about 500 more than needed at each step, and questions that stayed on the same slide read up to 3,000 again. Time to the first token of a new question, with the fast flow's prompt:
+
+| | Time |
+|---|---|
+| Nothing cached | 1.16 s |
+| Cached by the previous question | 0.30 s |
+| **Fixed part loaded in advance (current)** | **0.095 s** |
+
+Larger read batches (1,024 and 2,048 tokens instead of 512) were no faster and used up to 312 MiB more GPU memory, so they were dropped.
+
+### Other checks with Qwen3.5-9B
+
+- **Tool calling** (`bench/tool_calling.py --repeat 2`): 19 of 20 right, tool call complete in 0.68 s (median).
+- **Slide scripts:** 14 scripts in about 1 minute with thinking off, 3 to 5 s each. With thinking on, no script was finished after 10 minutes.
+
+The sections below were measured earlier, with Qwen3-8B.
+
+## Reply delay, end to end (estimate, replaced by the measurements above)
 
 From the moment the person stops talking to the presenter's first spoken word, adding up the measured stages below:
 
@@ -111,7 +168,7 @@ The presenter now speaks with Pocket TTS and streams each answer to the page in 
 |---|---|---|---|
 | Search only (top hit's slide) | 21/31 (68%) | 0/9 | 0.09 s |
 | Search only, with reranker | 25/31 (81%) | 0/9 | 9.4 s |
-| **Qwen3-8B with the live prompt (current design)** | **87/93 (94%)** | 3/27 (11%) | 0.61 s |
+| **Qwen3-8B with the live prompt** | **87/93 (94%)** | 3/27 (11%) | 0.61 s |
 | Hybrid: search suggests a slide, Qwen3-8B confirms | 57/62 (92%) | 2/18 (11%) | 0.66 s |
 | Live prompt + "no close slide" note from search | 90/93 (97%) | 3/27 (11%) | 0.61 s |
 | Stay on the slide when no slide is a close match | 84/93 (90%) | 15/27 (56%) | 0.61 s |
@@ -201,7 +258,8 @@ A 14-slide deck with one 14-page source document:
 | Render | 14 slide images | 1.5 s |
 | Describe (Qwen3-VL-8B, GPU) | 8–10 s per slide; VRAM peak 7.55 GB of 8 | ~2.5 min |
 | Index (CPU) | 51 records, 25 of 26 document chunks matched to a slide | 37.8 s |
-| Scripts (Qwen3-8B, thinking on, 16K context) | 11–18 s per slide, ~9.5 minutes of talk | 3.8 min |
+| Scripts (Qwen3.5-9B, thinking off, 16K context) | 3–5 s per slide | ~1 min |
+| Scripts before December 23 (Qwen3-8B, thinking on) | 11–18 s per slide, ~9.5 minutes of talk | 3.8 min |
 
 Reading source documents: a text PDF, Word, Excel, CSV and HTML file each take well under a second. A scanned page or image read by Qwen3-VL takes about 4 s for a sparse page and 13 s for a dense one.
 
@@ -227,4 +285,4 @@ Median time per question over 4 questions:
 | bge-reranker-base, 8 passages | 1.5 s |
 | bge-reranker-v2-m3, 15 passages | 9.5 s |
 
-Every reranker setup is too slow for a live answer on this CPU, so the live loop will search without one.
+Every reranker setup is too slow for a live answer on this CPU, so the live loop searches without one.
