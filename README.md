@@ -2,7 +2,7 @@
 
 An AI that presents a slide deck out loud and answers the audience's questions, running entirely on one laptop. No cloud APIs: the language and vision models run in [LM Studio](https://lmstudio.ai) on the GPU, speech recognition shares the GPU, and embeddings, search and text-to-speech run on the CPU.
 
-**Status:** the preparation pipeline works end to end, and a first version of the live presenter runs in the browser: it narrates the slides, takes push-to-talk questions, changes slide when that helps, and answers out loud.
+**Two ways to use it.** From a terminal, everything stays on the laptop: `./prepare.sh` makes a talk and `./present.sh` gives it. Or use **Lectern**, the web app in [webapp/](webapp/README.md): upload slides, get them prepared, give the talk from the browser, share a link with viewers, and have it narrated in your own voice. Lectern can run on a server, while the models stay on the laptop.
 
 What it does today:
 
@@ -35,6 +35,8 @@ prepare.py              the preparation pipeline: render, describe, index, scrip
 present.py              the live presenter: a local web page with slides, narration and voice Q&A
 presenter/              the code: render, describe, docs, index, scripts, live_prompt, qa, speech, lmstudio, config
   web/                  the presenter page (HTML, CSS, JavaScript)
+webapp/                 Lectern, the web app: React, Node, Express and Postgres in Docker, with its own README
+  presenter/            connects this presenter to the web app (link.py), moves uploads, records voices
 prep.example.toml       settings; copy it to prep.toml
 requirements.txt        Python packages for the live parts
 requirements-prep.txt   extra packages for the preparation pipeline
@@ -50,7 +52,7 @@ docs/
   benchmarks.md         measured speeds and accuracy
 ```
 
-Your own files stay out of git: decks and documents in `sources/`, pipeline output in `prepared/`, benchmark output in `results/`, and your `prep.toml`.
+Your own files stay out of git: decks and documents in `sources/`, pipeline output in `prepared/`, uploads made in the web app in `data/`, benchmark output in `results/`, and your `prep.toml`.
 
 ## Quick start
 
@@ -91,7 +93,7 @@ Pocket TTS clones the voice in `voices/presenter.wav`: a clean 5–20 second WAV
 1. Accept the terms at https://huggingface.co/kyutai/pocket-tts (free account, approved at once).
 2. Create a "Read" token at https://huggingface.co/settings/tokens and run `hf auth login` inside the venv.
 
-To use one of Pocket's built-in voices instead, set `VOICE_SAMPLE` in `presenter/speech.py` to a name such as `"michael"` or `"alba"`. To go back to Kokoro, set `ENGINE = "kokoro"` there. After any voice change, re-record the narration with `python prepare.py narrate --out prepared/<deck>` (it redoes slides recorded in another voice).
+To use one of Pocket's built-in voices instead, set `VOICE_SAMPLE` in `presenter/speech.py` to a name such as `"michael"` or `"alba"`, or set the environment variable `PRESENTER_VOICE` for a single run. To go back to Kokoro, set `ENGINE = "kokoro"` there. After any voice change, re-record the narration with `python prepare.py narrate --out prepared/<deck>` (it redoes slides recorded in another voice).
 
 ## 2. LM Studio
 

@@ -6,6 +6,7 @@ __pycache__/
 # Your own decks, source documents and everything prepare.py builds from them
 sources/
 prepared/
+data/
 
 # Local settings (copy prep.example.toml to prep.toml)
 prep.toml

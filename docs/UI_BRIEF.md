@@ -1,6 +1,8 @@
 # AI Presenter (Lectern): UI design brief
 
-> **Update, 23 December 2026: the design is chosen.** The product is named **Lectern**. The design is "Daylight" for the app and landing page, and "Velvet" for the viewer page and the operator window, so the audience and the operator each get their own window. It exists as a prototype only; the page that runs today is still the one described below. Sections 1 to 8 are kept up to date with that page. Section 9 is the original list of questions.
+> **Written before the web app.** This brief describes the local page of `present.py`. The design that came out of it is built in [webapp/](../webapp/README.md).
+
+> **Update, 23 December 2026: the design is chosen.** The product is named **Lectern**. The design is "Daylight" for the app and landing page, and "Velvet" for the viewer page and the operator window, so the audience and the operator each get their own window. It is built in `webapp/`; the local page of `present.py` is still the one described below. Sections 1 to 8 are kept up to date with that page. Section 9 is the original list of questions.
 
 **For:** the UI designer of this project
 **Written from:** the code of 19 December 2026, updated for the changes of 23 December (`present.py`, `presenter/web/index.html`, `app.js`, `style.css`, `presenter/qa.py`) and the project docs (`docs/PROJECT.md`, `docs/benchmarks.md`, `README.md`).

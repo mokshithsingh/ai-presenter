@@ -4,7 +4,7 @@ This document explains how the local AI presenter is built: the parts, how data 
 
 ## Goal
 
-Give a slide talk and answer the audience's questions, out loud, on one laptop, with no cloud services. The work is split in two:
+Give a slide talk and answer the audience's questions, out loud, with every model on one laptop and no cloud AI services. The work is split in two:
 
 - **Preparation**, before the talk, where speed doesn't matter. Large models read the slides and source documents and write everything the live presenter will need.
 - **The live loop**, during the talk, where every step counts toward the delay between a question and the spoken answer.
@@ -188,24 +188,45 @@ Accuracy is in [benchmarks.md](benchmarks.md).
 - **No reranker live.** It adds seconds per question on a laptop CPU.
 - **One question at a time.** No queue, and each question is answered on its own: the model doesn't see earlier ones.
 
+## The web app: Lectern
+
+`webapp/` puts accounts, uploads and live talks around the same two programs. It can run on the laptop, or on a server without a GPU. The models, the voice and the search always stay on the laptop.
+
+```
+browsers ──https──► web app (Express) ──► Postgres: accounts, talks, voices
+(controller,             ▲    └────────► data/users/: uploads, slide pictures, narration
+ viewers)                │ websocket, opened by the laptop
+                         ▼
+              webapp/presenter/link.py ──► prepare.sh, present.sh, voice.py ──► LM Studio
+```
+
+- **The laptop dials out.** `link.py` connects to the web app and shows a key, so no port is opened on the laptop and LM Studio is never public. It connects again by itself after a break.
+- **One job on the GPU at a time.** A talk goes first. A running preparation stops for it, keeps what is done, and carries on afterwards.
+- **A talk** runs `present.sh` for that deck. The browser plays slides and narration from the web app, and only questions and answers travel to the laptop and back.
+- **An upload** goes to the server in pieces under 1 MB, then to the laptop, where `prepare.sh` runs. The pictures, narration and texts go back to the server. The search index and scripts stay in `data/decks/` on the laptop.
+- **Viewers** open a link that belongs to one talk. They can ask one at a time, the controller can always cut in, and a talk can be limited to viewers who sign in.
+- **A person's own voice** is a short reading. `voice.py` checks with Whisper that the text was read, and speaks the scripts with it on the CPU. Each voice belongs to one account. The narration that a deck was prepared with is kept.
+
+Setup, the server and daily use are in [webapp/README.md](../webapp/README.md).
+
 ## Decisions and plans
 
-As of 23 December 2026. **Built** means it runs today; **planned** means decided but not built.
+As of 24 December 2026, version 3. **Built** means it runs today; **planned** means decided but not built.
 
 | Topic | Decision | State |
 |---|---|---|
 | Language model | Qwen3.5-9B Q4_K_M replaces Qwen3-8B for scripts and live answers. The 8B stays available in the settings | Built |
 | Answer style | Relaxed, spoken answers, with an opening sentence the model writes itself instead of a fixed "Sure." | Built |
 | Voice | Pocket TTS with a cloned voice, instead of Kokoro | Built |
-| Product name | **Lectern** | Planned: the page still says AI Presenter |
-| Design | "Daylight" for the app and landing page, "Velvet" for the viewer page and the operator window | Planned: prototype only |
-| Login | Google sign-in, plus one-time codes sent by email. No passwords | Planned |
-| Email sending | Gmail over SMTP for now. A paid sending service and an own domain only at launch | Planned |
+| Product name | **Lectern** | Built: the web app. The local page of `present.py` still says AI Presenter |
+| Design | "Daylight" for the app and landing page, "Velvet" for the viewer page and the operator window | Built |
+| Login | Google sign-in, plus one-time codes sent by email. No passwords, and only invited people get an account | Built |
+| Email sending | Gmail over SMTP for now. A paid sending service and an own domain only at launch | Built with Gmail |
 | Commercial use | No plans yet | |
-| Hosting | No rented GPU. LM Studio and Whisper stay on the laptop; everything else runs on a server. The laptop opens the connection outwards, so LM Studio is never public. Expected cost: about 0.07 s per answer, estimated from a 24 ms ping | Planned: the web app isn't built |
-| Deployment | The project owner runs the deploy commands on the server | Planned |
+| Hosting | No rented GPU. LM Studio and Whisper stay on the laptop; everything else runs on a server. The laptop opens the connection outwards, so LM Studio is never public. Expected cost: about 0.07 s per answer, estimated from a 24 ms ping | Built |
+| Deployment | Docker Compose behind the server's nginx. The project owner runs the deploy commands on the server | Built |
 
-**Priority:** answer quality and speed come first. Deferred until then: a custom voice sample in the UI, Docker and hosting work, and the version 2 release.
+**Not built yet:** trying a question on a deck's page without starting a talk.
 
 **An idea, not decided:** remembering the previous question, so follow-ups like "and how long does that take?" work.
 
@@ -238,6 +259,9 @@ Settings are layered: defaults in `presenter/config.py`, then the deck's saved `
 | `presenter/index.py` | Stage 3: embeddings, slide tagging, LanceDB, `Retriever` |
 | `presenter/scripts.py` | Stage 4 |
 | `presenter/live_prompt.py` | Live prompts for both flows, answer style and navigation phrases |
+| `webapp/server/`, `webapp/client/` | The web app: Express with its database tables and tests, and the React pages |
+| `webapp/presenter/` | `link.py` connects the laptop, `transfer.py` moves uploads, `voice.py` speaks in a recorded voice |
+| `webapp/deploy/` | Scripts and nginx sites for a server |
 | `setup/` | `setup_env.sh` and `check_env.py`: environment setup and checks |
 | `bench/` | Benchmarks: `tool_calling.py` (slide tools), `whisper_speed.py` (`--device cuda` for the GPU), `slide_choice.py` (slide choice on a question set with known answers) |
 

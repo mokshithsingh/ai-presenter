@@ -1,0 +1,72 @@
+name: lectern
+
+# Keeps the logs from filling the disk.
+x-logging: &logging
+  driver: json-file
+  options: { max-size: 10m, max-file: "3" }
+
+services:
+  web:
+    build: .
+    image: lectern-web
+    # Runs as the person whose decks these are, so that it can read them even when nobody else may.
+    user: "${LECTERN_UID:-1000}:${LECTERN_GID:-1000}"
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    # Only this computer can reach it. On a server, nginx stands in front (see deploy/).
+    ports:
+      - "127.0.0.1:${PORT:-8080}:3000"
+    environment:
+      DATABASE_URL: postgres://lectern:${DB_PASSWORD:?Run sh setup.sh first}@db:5432/lectern
+      APP_SECRET: ${APP_SECRET:?Run sh setup.sh first}
+      OWNER_EMAIL: ${OWNER_EMAIL:?Run sh setup.sh first}
+      INVITED_EMAILS: ${INVITED_EMAILS:-}
+      PUBLIC_URL: ${PUBLIC_URL:-http://localhost:8080}
+      TRUST_PROXY: ${TRUST_PROXY:-0}
+      PRESENTER_KEY: ${PRESENTER_KEY:-}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      GMAIL_ADDRESS: ${GMAIL_ADDRESS:-}
+      GMAIL_APP_PASSWORD: ${GMAIL_APP_PASSWORD:-}
+    volumes:
+      # Decks made with prepare.sh, and the documents behind them. Lectern can only read these.
+      - ../prepared:/project/prepared:ro
+      - ../sources:/project/sources:ro
+      # Uploads, one folder for each presentation. If data/users is missing, Docker must not make it,
+      # because then it would belong to root. setup.sh and deploy/send.sh make it.
+      - type: bind
+        source: ../data/users
+        target: /project/data/users
+        bind:
+          create_host_path: false
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    mem_limit: 512m
+    cpus: 2
+    pids_limit: 200
+    logging: *logging
+
+  db:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: lectern
+      POSTGRES_DB: lectern
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Run sh setup.sh first}
+    volumes:
+      - database:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U lectern -d lectern"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    mem_limit: 512m
+    cpus: 1
+    pids_limit: 200
+    logging: *logging
+
+volumes:
+  database:

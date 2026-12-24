@@ -30,8 +30,9 @@ STT_RATE = 16000   # Whisper input
 # After changing any of these, re-record the narration: python prepare.py narrate --out prepared/<deck> --force
 ENGINE = "pocket"
 # A clean 5-20 s recording of the voice to clone (WAV), or a built-in Pocket TTS voice name.
-# Only clone a voice with its owner's permission.
-VOICE_SAMPLE = str(Path(__file__).resolve().parent.parent / "voices" / "presenter.wav")
+# Only clone a voice with its owner's permission. The web app sets PRESENTER_VOICE for one talk at a time.
+VOICE_SAMPLE = os.environ.get("PRESENTER_VOICE") or str(
+    Path(__file__).resolve().parent.parent / "voices" / "presenter.wav")
 # Pocket TTS sampling temperature. Its default, 0.3, is safe but flat; 0.6 gives more natural rises and
 # falls on questions and emphasis (picked by ear, December 2026). Above ~0.9 emphasis gets odd.
 POCKET_TEMPERATURE = 0.6
